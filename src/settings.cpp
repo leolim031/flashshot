@@ -4,9 +4,9 @@
 #include <commctrl.h>
 
 namespace {
-const wchar_t* kClass = L"SU_Settings";
+const wchar_t* kClass = L"FS_Settings";
 const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const wchar_t* kRunName = L"ScreenshotUltra";
+const wchar_t* kRunName = L"Flashshot";
 enum : int { kIdHkCapture = 10, kIdHkEditor = 11, kIdAutoSave = 12, kIdDir = 13, kIdBrowse = 14, kIdFormat = 15, kIdAutostart = 16 };
 const int kClientW = 460, kClientH = 304;   // DIPs
 
@@ -152,7 +152,7 @@ void Commit() {
         c.hkCapture = oldCap;
         c.hkEditor = oldEd;
         app.RegisterHotkeys();
-        MessageBoxW(g.hwnd, (L"快捷键 " + HotkeyName(bad) + L" 无法注册（已被占用，或两个快捷键相同）。请换一个。").c_str(), L"Screenshot Ultra",
+        MessageBoxW(g.hwnd, (L"快捷键 " + HotkeyName(bad) + L" 无法注册（已被占用，或两个快捷键相同）。请换一个。").c_str(), L"Flashshot",
                     MB_OK | MB_ICONWARNING);
         return;
     }
@@ -275,7 +275,7 @@ void ShowSettings(HINSTANCE inst) {
     AdjustWindowRectExForDpi(&wr, style, FALSE, ex, dpi);
     const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     const RECT& wa = mi.rcWork;
-    g.hwnd = CreateWindowExW(ex, kClass, L"Screenshot Ultra 设置", style, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
+    g.hwnd = CreateWindowExW(ex, kClass, L"Flashshot 设置", style, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
                              ww, wh, nullptr, nullptr, inst, nullptr);
     if (!g.hwnd) return;
 

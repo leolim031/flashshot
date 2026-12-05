@@ -1,6 +1,6 @@
-# Screenshot Ultra build script: MSVC directly, no CMake.
-#   .\build.ps1          Release build -> build\screenshot_ultra.exe
-#   .\build.ps1 -Dbg     Debug build   -> build\screenshot_ultra_d.exe
+# Flashshot build script: MSVC directly, no CMake.
+#   .\build.ps1          Release build -> build\flashshot.exe
+#   .\build.ps1 -Dbg     Debug build   -> build\flashshot_d.exe
 #   .\build.ps1 -Test    Build and run the logic unit tests
 param([switch]$Test, [switch]$Dbg)
 $ErrorActionPreference = 'Stop'
@@ -37,10 +37,10 @@ if ($Test) {
 }
 
 if ($Dbg) {
-    $obj = Join-Path $out 'obj_d'; $exe = Join-Path $out 'screenshot_ultra_d.exe'
+    $obj = Join-Path $out 'obj_d'; $exe = Join-Path $out 'flashshot_d.exe'
     $opt = @('/Od', '/Zi', '/MTd', '/D_DEBUG', "/Fd$obj\vc.pdb"); $lopt = @('/DEBUG')
 } else {
-    $obj = Join-Path $out 'obj'; $exe = Join-Path $out 'screenshot_ultra.exe'
+    $obj = Join-Path $out 'obj'; $exe = Join-Path $out 'flashshot.exe'
     $opt = @('/O2', '/GL', '/Gy', '/Gw', '/MT', '/DNDEBUG'); $lopt = @('/LTCG', '/OPT:REF', '/OPT:ICF')
 }
 New-Item -ItemType Directory -Force $obj | Out-Null

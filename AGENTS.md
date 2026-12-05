@@ -1,4 +1,4 @@
-# Screenshot Ultra
+# Flashshot
 
 Windows 本地截图工具，速度第一：常驻托盘，热键 → 冻结全屏 → 选区 → 原地标注 → 复制 / 保存。另有编辑窗口，把剪贴板里的图片粘贴进来标注，以及 OCR、取色、延时截图。
 
@@ -17,19 +17,19 @@ Windows 本地截图工具，速度第一：常驻托盘，热键 → 冻结全�
 ## 构建与测试
 
 ```powershell
-.\build.ps1          # Release → build\screenshot_ultra.exe（会先停掉正在运行的同一个 exe）
+.\build.ps1          # Release → build\flashshot.exe（会先停掉正在运行的同一个 exe）
 .\build.ps1 -Test    # 纯逻辑单测
 .\build.ps1 -Dbg     # 调试版
 ```
 
-交互功能用 IPC 驱动常驻实例验证：`build\screenshot_ultra.exe --cmd "<命令>"`，命令见 [docs/testing.md](docs/testing.md)。测试产物放 `work/`，验证完删除。
+交互功能用 IPC 驱动常驻实例验证：`build\flashshot.exe --cmd "<命令>"`，命令见 [docs/testing.md](docs/testing.md)。测试产物放 `work/`，验证完删除。
 
 ## 目录
 
 ```
 src/main.cpp        入口、单实例、命令行转发
 src/app.*           托盘、热键、截图流程、延时倒计时、IPC 命令
-src/config.*        %APPDATA%\ScreenshotUltra\config.ini
+src/config.*        %APPDATA%\Flashshot\config.ini
 src/settings.*      设置窗口、热键名称、开机自启
 src/capture/        DXGI / GDI 抓屏、窗口列表
 src/gfx/            D3D11 + D2D 设备、交换链、离屏渲染

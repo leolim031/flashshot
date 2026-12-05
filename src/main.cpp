@@ -2,17 +2,17 @@
 #include "app.h"
 
 // Usage:
-//   screenshot_ultra.exe                 start the tray app (or do nothing if already running)
-//   screenshot_ultra.exe --capture [rect|window|full|free]
-//   screenshot_ultra.exe --quit
-//   screenshot_ultra.exe --cmd "<command>"   test / automation command, see App::RunCommand
-//   screenshot_ultra.exe --log <file>        append diagnostics to a file (new instance only)
+//   flashshot.exe                 start the tray app (or do nothing if already running)
+//   flashshot.exe --capture [rect|window|full|free]
+//   flashshot.exe --quit
+//   flashshot.exe --cmd "<command>"   test / automation command, see App::RunCommand
+//   flashshot.exe --log <file>        append diagnostics to a file (new instance only)
 
 static bool Forward(const std::wstring& cmd) {
     HWND h = nullptr;
-    for (int i = 0; i < 60 && !(h = FindWindowW(L"SU_Main", nullptr)); ++i) Sleep(50);
+    for (int i = 0; i < 60 && !(h = FindWindowW(L"FS_Main", nullptr)); ++i) Sleep(50);
     if (!h) return false;
-    std::wstring ev = Format(L"Local\\SU_Cmd_%u_%u", GetCurrentProcessId(), GetTickCount());
+    std::wstring ev = Format(L"Local\\FS_Cmd_%u_%u", GetCurrentProcessId(), GetTickCount());
     HANDLE e = CreateEventW(nullptr, TRUE, FALSE, ev.c_str());
     std::wstring payload = ev + L"\n" + cmd;
     COPYDATASTRUCT cd{ 1, (DWORD)(payload.size() * sizeof(wchar_t)), (void*)payload.data() };
@@ -44,7 +44,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     const bool interactive = argc <= 1;
     LocalFree(argv);
 
-    HANDLE mtx = CreateMutexW(nullptr, TRUE, L"Local\\ScreenshotUltra.Instance");
+    HANDLE mtx = CreateMutexW(nullptr, TRUE, L"Local\\Flashshot.Instance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (!cmd.empty()) Forward(cmd);
         if (mtx) CloseHandle(mtx);

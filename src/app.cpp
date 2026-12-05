@@ -4,12 +4,12 @@
 #include <sstream>
 
 namespace {
-const wchar_t* kMainClass = L"SU_Main";
+const wchar_t* kMainClass = L"FS_Main";
 enum : UINT { WM_TRAY = WM_APP + 1, WM_RUNQUEUE = WM_APP + 2 };
 enum : int { kHkCapture = 1, kHkEditor = 2 };
 enum : UINT { kMenuCapture = 100, kMenuEditor = 101, kMenuSettings = 102, kMenuAutostart = 103, kMenuDelay = 110 /* + seconds */, kMenuExit = 199 };
 enum : UINT_PTR { kDelayTimer = 1, kHotkeyRetryTimer = 2 };
-const wchar_t* kCountClass = L"SU_Countdown";
+const wchar_t* kCountClass = L"FS_Countdown";
 int g_count = 0;
 
 // Countdown badge for delayed captures: a small click-through square with the seconds left.
@@ -65,7 +65,7 @@ bool App::Init(HINSTANCE hinst, bool interactive) {
     inst = hinst;
     cfg.Load();
     if (!G().Init()) {
-        MessageBoxW(nullptr, L"无法初始化 Direct2D / Direct3D。", L"Screenshot Ultra", MB_ICONERROR);
+        MessageBoxW(nullptr, L"无法初始化 Direct2D / Direct3D。", L"Flashshot", MB_ICONERROR);
         return false;
     }
     WNDCLASSEXW wc{ sizeof wc };
@@ -73,7 +73,7 @@ bool App::Init(HINSTANCE hinst, bool interactive) {
     wc.hInstance = inst;
     wc.lpszClassName = kMainClass;
     RegisterClassExW(&wc);
-    hwnd = CreateWindowExW(0, kMainClass, L"Screenshot Ultra", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    hwnd = CreateWindowExW(0, kMainClass, L"Flashshot", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     if (!hwnd) return false;
     cap.Init();
     if (!overlay.Create(inst)) return false;
@@ -136,15 +136,15 @@ void App::CheckPrtScConflict() {
     cfg.Save();
     int r = MessageBoxW(nullptr,
                         L"Windows 目前把 PrtSc 键分配给了系统自带的截图工具。\n\n"
-                        L"要关闭这个系统设置，让 Screenshot Ultra 使用 PrtSc 吗？\n"
+                        L"要关闭这个系统设置，让 Flashshot 使用 PrtSc 吗？\n"
                         L"（等同于：设置 → 辅助功能 → 键盘 → 关闭“使用 Print Screen 键打开屏幕截图”）\n\n"
                         L"选“否”则保持系统设置不变，之后可以在托盘菜单的设置里换一个快捷键。",
-                        L"Screenshot Ultra", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND);
+                        L"Flashshot", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND);
     if (r != IDYES) return;
     DWORD zero = 0;
     if (RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &zero, sizeof zero) == ERROR_SUCCESS) {
         RegisterHotkeys();
-        MessageBoxW(nullptr, L"已关闭。如果按 PrtSc 仍然打开系统截图工具，请注销并重新登录一次。", L"Screenshot Ultra",
+        MessageBoxW(nullptr, L"已关闭。如果按 PrtSc 仍然打开系统截图工具，请注销并重新登录一次。", L"Flashshot",
                     MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     }
 }
@@ -158,7 +158,7 @@ void App::AddTray() {
     n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     n.uCallbackMessage = WM_TRAY;
     n.hIcon = icon_;
-    wcscpy_s(n.szTip, L"Screenshot Ultra");
+    wcscpy_s(n.szTip, L"Flashshot");
     Shell_NotifyIconW(NIM_ADD, &n);
     n.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &n);

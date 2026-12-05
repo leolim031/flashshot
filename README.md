@@ -18,20 +18,11 @@
 
 ## How fast
 
-<table>
-  <tr>
-    <td width="58%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-        <img src="docs/images/speed-light.svg" alt="Overlay on screen after 4.8 ms, frozen frame ready after 31.9 ms; one frame at 60 Hz lasts 16.7 ms">
-      </picture>
-    </td>
-    <td>
-      <p>On a 60 Hz display one frame lasts 16.7 ms. The overlay is up <b>inside the frame in which you pressed the key</b>, and the frozen picture replaces it two frames later.</p>
-      <p>Median of 20 runs on an idle dual-monitor desktop, 4480 × 1440 pixels in total.</p>
-    </td>
-  </tr>
-</table>
+![4.8 ms from hotkey to overlay: 20 times faster than a blink](docs/images/speed.svg)
+
+On a 60 Hz display one frame lasts 16.7 ms. The overlay is up **inside the frame in which you pressed the key**, and the frozen picture replaces it two frames later. You cannot react to it, let alone wait for it.
+
+Median of 20 runs on an idle dual-monitor desktop, 4480 × 1440 pixels in total.
 
 | Stage | Median |
 |---|---|
@@ -52,7 +43,7 @@ What makes it that fast:
 Measure it on your own machine while the app is running:
 
 ```powershell
-build\screenshot_ultra.exe --cmd "bench 20 bench.txt"
+build\flashshot.exe --cmd "bench 20 bench.txt"
 ```
 
 Numbers rise when the machine is busy; the grab in particular waits for the next presented frame.
@@ -117,16 +108,15 @@ Numbers rise when the machine is busy; the grab in particular waits for the next
 Requires Visual Studio 2022 with the MSVC toolset and a Windows 10/11 SDK. There is no CMake and nothing to download.
 
 ```powershell
-.\build.ps1          # Release -> build\screenshot_ultra.exe
+.\build.ps1          # Release -> build\flashshot.exe
 .\build.ps1 -Test    # logic tests (115 checks)
 .\build.ps1 -Dbg     # debug build
 ```
 
-Run `build\screenshot_ultra.exe`; it sits in the tray. Windows 11 assigns <kbd>PrtSc</kbd> to its own Snipping Tool, so on first run the app asks before switching that system setting off. Hotkeys, the auto-save folder (`Pictures\Screenshots` by default), PNG / JPG and start-with-Windows are in the tray menu under settings.
+Run `build\flashshot.exe`; it sits in the tray. Windows 11 assigns <kbd>PrtSc</kbd> to its own Snipping Tool, so on first run the app asks before switching that system setting off. Hotkeys, the auto-save folder (`Pictures\Screenshots` by default), PNG / JPG and start-with-Windows are in the tray menu under settings.
 
 ## Notes
 
-- The program calls itself Screenshot Ultra in its window titles and exe name.
 - The interface is in Chinese.
 - Developed and tested on Windows 11.
 - Source layout and rules are in [AGENTS.md](AGENTS.md); behaviour details and the IPC test commands are in [docs/behavior.md](docs/behavior.md) and [docs/testing.md](docs/testing.md) (Chinese).

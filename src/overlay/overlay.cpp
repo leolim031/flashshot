@@ -5,7 +5,7 @@
 using namespace ui;
 
 namespace {
-const wchar_t* kClass = L"SU_Overlay";
+const wchar_t* kClass = L"FS_Overlay";
 enum : int { kIdModeBase = 1, kIdClose = 10, kIdDelay = 11, kIdPicker = 12, kIdSave = 20, kIdCopy = 21, kIdCancel = 22, kIdOcr = 23, kIdOcrCopyAll = 24 };
 enum : UINT_PTR { kTipTimer = 1 };
 }
@@ -18,7 +18,7 @@ bool Overlay::Create(HINSTANCE inst) {
     wc.hInstance = inst;
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
-    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Screenshot Ultra", WS_POPUP,
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Flashshot", WS_POPUP,
                             0, 0, 16, 16, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
     BOOL on = TRUE;

@@ -9,8 +9,8 @@
 常驻实例运行时，第二个实例把命令经 `WM_COPYDATA` 转发过去并等它执行完：
 
 ```powershell
-Start-Process build\screenshot_ultra.exe -ArgumentList '--log', 'work\log.txt'   # 带参数启动不会弹 PrtSc 提示
-build\screenshot_ultra.exe --cmd "sticky 1"
+Start-Process build\flashshot.exe -ArgumentList '--log', 'work\log.txt'   # 带参数启动不会弹 PrtSc 提示
+build\flashshot.exe --cmd "sticky 1"
 ```
 
 先发 `sticky 1`：忽略真实鼠标键盘、遮罩失焦不关闭。再用 `savedir <目录>` 把自动保存指到 `work/`。

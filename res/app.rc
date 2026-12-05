@@ -12,11 +12,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Screenshot Ultra"
-            VALUE "ProductName", "Screenshot Ultra"
+            VALUE "FileDescription", "Flashshot"
+            VALUE "ProductName", "Flashshot"
             VALUE "FileVersion", "1.0.0.0"
             VALUE "ProductVersion", "1.0.0.0"
-            VALUE "OriginalFilename", "screenshot_ultra.exe"
+            VALUE "OriginalFilename", "flashshot.exe"
         END
     END
     BLOCK "VarFileInfo"
