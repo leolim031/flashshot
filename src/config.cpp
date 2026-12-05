@@ -8,9 +8,12 @@ static std::wstring ConfigPath() {
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) dir = p;
     CoTaskMemFree(p);
-    dir += L"\\ScreenshotUltra";
+    const std::wstring old = dir + L"\\ScreenshotUltra\\config.ini";   // the name this program had before
+    dir += L"\\Flashshot";
     CreateDirectoryW(dir.c_str(), nullptr);
-    return dir + L"\\config.ini";
+    const std::wstring file = dir + L"\\config.ini";
+    CopyFileW(old.c_str(), file.c_str(), TRUE);   // carries settings over once; fails harmlessly when either side says no
+    return file;
 }
 
 void Config::Load() {

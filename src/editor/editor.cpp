@@ -5,8 +5,8 @@
 using namespace ui;
 
 namespace {
-const wchar_t* kClass = L"SU_Editor";
-const wchar_t* kTitle = L"Screenshot Ultra";
+const wchar_t* kClass = L"FS_Editor";
+const wchar_t* kTitle = L"Flashshot";
 enum : int { kIdOpen = 30, kIdSave = 31, kIdCopy = 32, kIdOcr = 33, kIdOcrCopyAll = 34 };
 enum : UINT_PTR { kTipTimer = 1, kFlashTimer = 2 };
 const float kTopBand = 108.f;  // height reserved for the toolbar and the bar under it, in DIPs

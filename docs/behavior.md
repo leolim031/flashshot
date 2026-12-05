@@ -54,4 +54,4 @@
 
 ## 设置
 
-`%APPDATA%\ScreenshotUltra\config.ini`。设置窗口可改：两个快捷键（点按钮后按下新组合；没有 Ctrl / Alt / Win 时只接受 PrtSc、F 键等非打字键）、是否自动保存、保存目录（默认 `图片\Screenshots`）、保存格式 PNG / JPG、开机自启。
+`%APPDATA%\Flashshot\config.ini`。设置窗口可改：两个快捷键（点按钮后按下新组合；没有 Ctrl / Alt / Win 时只接受 PrtSc、F 键等非打字键）、是否自动保存、保存目录（默认 `图片\Screenshots`）、保存格式 PNG / JPG、开机自启。

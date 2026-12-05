@@ -18,20 +18,11 @@
 
 ## 有多快
 
-<table>
-  <tr>
-    <td width="58%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-        <img src="docs/images/speed-light.svg" alt="按键后 4.8 ms 遮罩出现，31.9 ms 冻结帧就绪；60 Hz 下一帧是 16.7 ms">
-      </picture>
-    </td>
-    <td>
-      <p>60 Hz 显示器一帧是 16.7 ms。遮罩在<b>你按下按键的那一帧之内</b>就出现，两帧之后换成冻结的画面。</p>
-      <p>数据是空闲的双屏桌面（合计 4480 × 1440 像素）上 20 次的中位数。</p>
-    </td>
-  </tr>
-</table>
+![按键到遮罩出现 4.8 ms，比眨眼快 20 倍](docs/images/speed.zh.svg)
+
+60 Hz 显示器一帧是 16.7 ms。遮罩在**你按下按键的那一帧之内**就出现，两帧之后换成冻结的画面。你来不及反应，更谈不上等。
+
+数据是空闲的双屏桌面（合计 4480 × 1440 像素）上 20 次的中位数。
 
 | 阶段 | 中位数 |
 |---|---|
@@ -52,7 +43,7 @@
 程序运行时可以在自己的机器上测：
 
 ```powershell
-build\screenshot_ultra.exe --cmd "bench 20 bench.txt"
+build\flashshot.exe --cmd "bench 20 bench.txt"
 ```
 
 机器忙的时候数字会变大，尤其是抓屏，它要等下一个呈现的帧。
@@ -117,16 +108,15 @@ build\screenshot_ultra.exe --cmd "bench 20 bench.txt"
 需要 Visual Studio 2022（MSVC 工具集）和 Windows 10/11 SDK。不用 CMake，也不用下载任何东西。
 
 ```powershell
-.\build.ps1          # Release -> build\screenshot_ultra.exe
+.\build.ps1          # Release -> build\flashshot.exe
 .\build.ps1 -Test    # 逻辑单测（115 项检查）
 .\build.ps1 -Dbg     # 调试版
 ```
 
-运行 `build\screenshot_ultra.exe`，它会待在托盘里。Windows 11 把 <kbd>PrtSc</kbd> 分配给了系统自带的截图工具，所以第一次运行时程序会先询问，再关闭那项系统设置。快捷键、自动保存目录（默认 `图片\Screenshots`）、PNG / JPG、开机自启都在托盘菜单的设置里。
+运行 `build\flashshot.exe`，它会待在托盘里。Windows 11 把 <kbd>PrtSc</kbd> 分配给了系统自带的截图工具，所以第一次运行时程序会先询问，再关闭那项系统设置。快捷键、自动保存目录（默认 `图片\Screenshots`）、PNG / JPG、开机自启都在托盘菜单的设置里。
 
 ## 说明
 
-- 程序的窗口标题和 exe 名称是 Screenshot Ultra。
 - 界面是中文。
 - 在 Windows 11 上开发和测试。
 - 源码结构和规则见 [AGENTS.md](AGENTS.md)；行为细节和 IPC 测试命令见 [docs/behavior.md](docs/behavior.md) 和 [docs/testing.md](docs/testing.md)。
