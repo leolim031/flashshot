@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 236" width="860" height="236" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
+  <title id="t">Latency from hotkey press, median of 20 runs</title>
+  <desc id="d">Overlay on screen after 4.8 ms. Frozen frame ready after 31.9 ms. One frame at 60 Hz lasts 16.7 ms.</desc>
+
+  <!-- grid: 0..60 ms, 10.5 px per ms, plot starts at x=200 -->
+  <g stroke="#303030" stroke-width="1">
+    <line x1="305" y1="46" x2="305" y2="186"/>
+    <line x1="410" y1="46" x2="410" y2="186"/>
+    <line x1="515" y1="46" x2="515" y2="186"/>
+    <line x1="620" y1="46" x2="620" y2="186"/>
+    <line x1="725" y1="46" x2="725" y2="186"/>
+    <line x1="830" y1="46" x2="830" y2="186"/>
+  </g>
+  <line x1="200" y1="46" x2="200" y2="186" stroke="#474747" stroke-width="1"/>
+
+  <!-- reference: one display frame at 60 Hz = 16.7 ms -->
+  <line x1="375.4" y1="30" x2="375.4" y2="186" stroke="#9c9c9c" stroke-width="1"/>
+  <text x="382" y="34" font-size="12" fill="#9c9c9c">one frame at 60 Hz · 16.7 ms</text>
+
+  <!-- bars -->
+  <path d="M200 67 h46.4 a4 4 0 0 1 4 4 v14 a4 4 0 0 1 -4 4 H200 Z" fill="#338ced"/>
+  <path d="M200 135 h331 a4 4 0 0 1 4 4 v14 a4 4 0 0 1 -4 4 H200 Z" fill="#338ced"/>
+
+  <!-- row labels -->
+  <g text-anchor="end">
+    <text x="186" y="76" font-size="14" font-weight="600" fill="#efefef">Overlay on screen</text>
+    <text x="186" y="93" font-size="12" fill="#9c9c9c">budget 10 ms</text>
+    <text x="186" y="144" font-size="14" font-weight="600" fill="#efefef">Frozen frame ready</text>
+    <text x="186" y="161" font-size="12" fill="#9c9c9c">budget 50 ms</text>
+  </g>
+
+  <!-- values at the bar tips -->
+  <text x="260" y="83" font-size="14" font-weight="600" fill="#efefef">4.8 ms</text>
+  <text x="545" y="151" font-size="14" font-weight="600" fill="#efefef">31.9 ms</text>
+
+  <!-- axis -->
+  <g font-size="12" fill="#9c9c9c" text-anchor="middle">
+    <text x="200" y="206">0</text>
+    <text x="305" y="206">10</text>
+    <text x="410" y="206">20</text>
+    <text x="515" y="206">30</text>
+    <text x="620" y="206">40</text>
+    <text x="725" y="206">50</text>
+    <text x="830" y="206">60</text>
+  </g>
+  <text x="515" y="228" font-size="12" fill="#9c9c9c" text-anchor="middle">milliseconds after the hotkey</text>
+</svg>

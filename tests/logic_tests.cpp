@@ -1,0 +1,259 @@
+// Pure-logic unit tests. Build and run with: .\build.ps1 -Test
+#include "common.h"
+#include "overlay/select.h"
+#include "canvas/guides.h"
+#include "canvas/shape.h"
+#include "ocr/ocr_text.h"
+#include <cstdio>
+
+static int g_fail = 0, g_total = 0;
+#define CHECK(cond)                                                    \
+    do {                                                               \
+        ++g_total;                                                     \
+        if (!(cond)) {                                                 \
+            ++g_fail;                                                  \
+            printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);     \
+        }                                                              \
+    } while (0)
+
+static void TestRectFromPoints() {
+    CHECK((RectFromPoints(10, 20, 30, 40) == RectI{ 10, 20, 31, 41 }));
+    CHECK((RectFromPoints(30, 40, 10, 20) == RectI{ 10, 20, 31, 41 }));
+    CHECK((RectFromPoints(5, 5, 5, 5) == RectI{ 5, 5, 6, 6 }));
+    CHECK((RectFromPoints(-10, 3, -20, 1) == RectI{ -20, 1, -9, 4 }));
+}
+
+static void TestHitGrip() {
+    const RectI s{ 100, 100, 200, 180 };
+    CHECK(HitGrip(s, 100, 100, 5) == Grip::LT);
+    CHECK(HitGrip(s, 199, 100, 5) == Grip::RT);
+    CHECK(HitGrip(s, 100, 179, 5) == Grip::LB);
+    CHECK(HitGrip(s, 199, 179, 5) == Grip::RB);
+    CHECK(HitGrip(s, 150, 97, 5) == Grip::T);
+    CHECK(HitGrip(s, 150, 183, 5) == Grip::B);
+    CHECK(HitGrip(s, 96, 140, 5) == Grip::L);
+    CHECK(HitGrip(s, 203, 140, 5) == Grip::R);
+    CHECK(HitGrip(s, 150, 140, 5) == Grip::Move);
+    CHECK(HitGrip(s, 50, 140, 5) == Grip::None);
+    CHECK(HitGrip(s, 150, 190, 5) == Grip::None);
+    CHECK(HitGrip({}, 0, 0, 5) == Grip::None);
+    // Tiny selection: both edges are within tolerance, the nearer one wins.
+    const RectI tiny{ 10, 10, 14, 14 };
+    CHECK(HitGrip(tiny, 10, 10, 5) == Grip::LT);
+    CHECK(HitGrip(tiny, 13, 13, 5) == Grip::RB);
+}
+
+static void TestDragGrip() {
+    const RectI b{ 0, 0, 1000, 800 };
+    const RectI s{ 100, 100, 200, 180 };
+    CHECK((DragGrip(s, Grip::Move, 10, -20, b) == RectI{ 110, 80, 210, 160 }));
+    CHECK((DragGrip(s, Grip::Move, -500, -500, b) == RectI{ 0, 0, 100, 80 }));        // clamped, size kept
+    CHECK((DragGrip(s, Grip::Move, 5000, 5000, b) == RectI{ 900, 720, 1000, 800 }));
+    CHECK((DragGrip(s, Grip::R, 50, 999, b) == RectI{ 100, 100, 250, 180 }));         // dy ignored
+    CHECK((DragGrip(s, Grip::LT, -20, -30, b) == RectI{ 80, 70, 200, 180 }));
+    CHECK((DragGrip(s, Grip::RB, 5000, 5000, b) == RectI{ 100, 100, 1000, 800 }));
+    // Left edge dragged past the right edge flips around the fixed right pixel (199).
+    RectI f = DragGrip(s, Grip::L, 150, 0, b);
+    CHECK(f.l == 199 && f.r == 251 && f.t == 100 && f.b == 180);
+    RectI g = DragGrip(s, Grip::B, 0, -200, b);
+    CHECK(g.t == 0 && g.b == 101);
+    CHECK(!DragGrip(s, Grip::L, 100, 0, b).empty());
+    CHECK((DragGrip(s, Grip::None, 9, 9, b) == s));
+}
+
+static void TestPolygon() {
+    const std::vector<POINT> sq{ { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } };
+    CHECK(PointInPolygon(sq, 5, 5));
+    CHECK(!PointInPolygon(sq, 15, 5));
+    CHECK(!PointInPolygon(sq, 5, -1));
+    const std::vector<POINT> tri{ { 0, 0 }, { 10, 0 }, { 0, 10 } };
+    CHECK(PointInPolygon(tri, 2, 2));
+    CHECK(!PointInPolygon(tri, 8, 8));
+    CHECK((BoundsOfPoints(tri) == RectI{ 0, 0, 11, 11 }));
+    CHECK(BoundsOfPoints({}).empty());
+}
+
+static void TestRectI() {
+    CHECK((Intersect({ 0, 0, 10, 10 }, { 5, 5, 20, 20 }) == RectI{ 5, 5, 10, 10 }));
+    CHECK(Intersect({ 0, 0, 10, 10 }, { 10, 0, 20, 10 }).empty());
+    CHECK((RectI{ 0, 0, 10, 10 }.contains(9, 9)));
+    CHECK(!(RectI{ 0, 0, 10, 10 }.contains(10, 9)));
+}
+
+static Shape Mk(ShapeKind k, std::initializer_list<D2D1_POINT_2F> pts, float width = 4.f) {
+    Shape s;
+    s.kind = k;
+    s.pts = pts;
+    s.width = width;
+    return s;
+}
+
+static bool Near(float a, float b) { return std::fabs(a - b) < 0.01f; }
+
+static void TestGeo() {
+    using geo::Pt;
+    CHECK(Near(geo::DistToSegment(Pt(5, 5), Pt(0, 0), Pt(10, 0)), 5));
+    CHECK(Near(geo::DistToSegment(Pt(-3, 4), Pt(0, 0), Pt(10, 0)), 5));      // beyond the start: distance to the endpoint
+    CHECK(Near(geo::DistToSegment(Pt(3, 4), Pt(0, 0), Pt(0, 0)), 5));        // degenerate segment
+
+    const Shape line = Mk(ShapeKind::Line, { Pt(0, 0), Pt(100, 0) });
+    CHECK(geo::Hit(line, Pt(50, 3), 2));
+    CHECK(!geo::Hit(line, Pt(50, 10), 2));
+    CHECK(!geo::Hit(line, Pt(120, 0), 2));
+
+    const Shape rect = Mk(ShapeKind::Rect, { Pt(100, 100), Pt(300, 200) });
+    CHECK(geo::Hit(rect, Pt(100, 150), 3));     // on the outline
+    CHECK(geo::Hit(rect, Pt(200, 201), 3));
+    CHECK(!geo::Hit(rect, Pt(200, 150), 3));    // hollow interior
+    CHECK(!geo::Hit(rect, Pt(320, 150), 3));
+
+    const Shape ell = Mk(ShapeKind::Ellipse, { Pt(0, 0), Pt(200, 100) });
+    CHECK(geo::Hit(ell, Pt(0, 50), 3));         // leftmost point of the outline
+    CHECK(geo::Hit(ell, Pt(100, 0), 3));
+    CHECK(!geo::Hit(ell, Pt(100, 50), 3));      // centre
+    CHECK(!geo::Hit(ell, Pt(2, 2), 3));         // bounding-box corner is outside the ellipse
+
+    const Shape pen = Mk(ShapeKind::Pen, { Pt(0, 0), Pt(10, 10), Pt(20, 0) });
+    CHECK(geo::Hit(pen, Pt(10, 9), 2));
+    CHECK(!geo::Hit(pen, Pt(10, 0), 2));
+    const Shape dot = Mk(ShapeKind::Pen, { Pt(5, 5) }, 6.f);
+    CHECK(geo::Hit(dot, Pt(7, 5), 1));
+    CHECK(!geo::Hit(dot, Pt(12, 5), 1));
+
+    Shape num = Mk(ShapeKind::Number, { Pt(50, 50) }, 30.f);
+    CHECK(geo::Hit(num, Pt(60, 50), 0));
+    CHECK(!geo::Hit(num, Pt(70, 50), 0));
+    D2D1_RECT_F nb = geo::Box(num);
+    CHECK(Near(nb.left, 35) && Near(nb.bottom, 65));
+
+    const Shape box = Mk(ShapeKind::MosaicRect, { Pt(10, 10), Pt(50, 40) });
+    CHECK(geo::Hit(box, Pt(30, 25), 0));        // filled kinds hit anywhere inside
+    CHECK(!geo::Hit(box, Pt(60, 25), 2));
+
+    // Bounds include half the stroke width.
+    D2D1_RECT_F b = geo::Bounds(rect);
+    CHECK(Near(b.left, 98) && Near(b.top, 98) && Near(b.right, 302) && Near(b.bottom, 202));
+
+    Shape moved = geo::Translate(rect, 10, -5);
+    CHECK(Near(moved.pts[0].x, 110) && Near(moved.pts[1].y, 195));
+
+    // Scaling a stroke to a box twice as wide, same height, shifted.
+    Shape scaled = geo::MapBox(pen, geo::Box(pen), D2D1::RectF(100, 100, 140, 110));
+    CHECK(Near(scaled.pts[0].x, 100) && Near(scaled.pts[1].x, 120) && Near(scaled.pts[2].x, 140));
+    CHECK(Near(scaled.pts[1].y, 110) && Near(scaled.pts[2].y, 100));
+    // Mirroring through a flipped target box.
+    Shape flipped = geo::MapBox(rect, geo::Box(rect), D2D1::RectF(300, 100, 100, 200));
+    CHECK(Near(flipped.pts[0].x, 300) && Near(flipped.pts[1].x, 100));
+    // Numbers keep their size and only move.
+    Shape numMoved = geo::MapBox(num, geo::Box(num), D2D1::RectF(100, 100, 400, 400));
+    CHECK(Near(numMoved.pts[0].x, 115) && Near(numMoved.width, 30));
+
+    // Shift constraints.
+    D2D1_POINT_2F c = geo::Constrain(ShapeKind::Line, Pt(0, 0), Pt(100, 8));
+    CHECK(Near(c.y, 0) && c.x > 99);
+    c = geo::Constrain(ShapeKind::Arrow, Pt(0, 0), Pt(70, 80));
+    CHECK(std::fabs(c.x - c.y) < 0.01f);
+    c = geo::Constrain(ShapeKind::Rect, Pt(10, 10), Pt(60, -20));
+    CHECK(Near(c.x, 60) && Near(c.y, -40));
+}
+
+static void TestDocument() {
+    Document d;
+    auto add = [&](int n) {
+        DocState before = d.cur;
+        Shape s = Mk(ShapeKind::Number, { geo::Pt(0, 0) });
+        s.number = n;
+        d.cur.shapes.push_back(std::make_shared<const Shape>(s));
+        d.PushUndo(before);
+    };
+    CHECK(geo::NextNumber(d.cur) == 1);
+    add(1);
+    add(2);
+    add(3);
+    CHECK(geo::NextNumber(d.cur) == 4);
+    CHECK(d.cur.shapes.size() == 3 && d.CanUndo() && !d.CanRedo());
+    CHECK(d.Undo() && d.cur.shapes.size() == 2);
+    CHECK(d.Undo() && d.cur.shapes.size() == 1);
+    CHECK(d.Redo() && d.cur.shapes.size() == 2 && d.cur.shapes.back()->number == 2);
+    add(9);                                  // a new edit discards the redo branch
+    CHECK(!d.CanRedo() && d.cur.shapes.size() == 3 && d.cur.shapes.back()->number == 9);
+    CHECK(geo::NextNumber(d.cur) == 10);
+    CHECK(d.Undo() && d.Undo() && d.Undo() && d.cur.shapes.empty());
+    CHECK(!d.Undo());
+    CHECK(geo::HitTop(d.cur, geo::Pt(0, 0), 5) == -1);
+    d.Redo();
+    d.Redo();
+    CHECK(geo::HitTop(d.cur, geo::Pt(0, 0), 5) == 1);   // topmost of two stacked shapes
+    d.Reset();
+    CHECK(d.cur.shapes.empty() && !d.CanUndo() && !d.CanRedo());
+}
+
+static void TestGuides() {
+    using geo::Pt;
+    RulerGuide r;
+    r.c = Pt(100, 100);
+    r.angle = 0;
+    r.halfLen = 50;
+    r.halfThick = 10;
+    CHECK(guide::InRuler(r, Pt(140, 105)));
+    CHECK(!guide::InRuler(r, Pt(140, 115)));
+    CHECK(!guide::InRuler(r, Pt(160, 100)));
+    CHECK(guide::RulerSide(r, Pt(120, 85), 8) == -1);    // just above the top edge
+    CHECK(guide::RulerSide(r, Pt(120, 114), 8) == 1);
+    CHECK(guide::RulerSide(r, Pt(120, 100), 8) == 0);    // inside the body
+    CHECK(guide::RulerSide(r, Pt(120, 60), 8) == 0);     // too far
+    D2D1_POINT_2F s = guide::SnapToRuler(r, Pt(123, 70), -1, 2);
+    CHECK(Near(s.x, 123) && Near(s.y, 88));              // top edge (90) minus half the stroke width
+
+    // Rotated 90 degrees: the long axis is vertical.
+    r.angle = 90;
+    CHECK(guide::InRuler(r, Pt(105, 140)));
+    CHECK(!guide::InRuler(r, Pt(140, 105)));
+    D2D1_POINT_2F l = guide::ToLocal(r, Pt(100, 130));
+    CHECK(Near(l.x, 30) && Near(l.y, 0));
+    D2D1_POINT_2F back = guide::FromLocal(r, l);
+    CHECK(Near(back.x, 100) && Near(back.y, 130));
+    s = guide::SnapToRuler(r, Pt(60, 120), guide::RulerSide(r, Pt(86, 120), 8), 0);
+    CHECK(Near(s.y, 120) && (Near(s.x, 90) || Near(s.x, 110)));
+
+    ArcGuide a;
+    a.c = Pt(0, 0);
+    a.radius = 100;
+    CHECK(guide::InArc(a, Pt(50, 50)));
+    CHECK(!guide::InArc(a, Pt(80, 80)));
+    CHECK(guide::NearArc(a, Pt(105, 0), 10));
+    CHECK(!guide::NearArc(a, Pt(95, 0), 10));            // inside the disc
+    CHECK(!guide::NearArc(a, Pt(130, 0), 10));
+    D2D1_POINT_2F q = guide::SnapToArc(a, Pt(0, 300), 3);
+    CHECK(Near(q.x, 0) && Near(q.y, 103));
+}
+
+static void TestOcrText() {
+    using namespace ocrtext;
+    CHECK(Tidy(L"\u4f60 \u597d \u4e16 \u754c") == L"\u4f60\u597d\u4e16\u754c");
+    CHECK(Tidy(L"\u4f60 \u597d world") == L"\u4f60\u597d world");
+    CHECK(Tidy(L"hello   world") == L"hello world");
+    CHECK(Tidy(L"  padded  ") == L"padded");
+    CHECK(Tidy(L"\u7b2c 3 \u7ae0") == L"\u7b2c 3 \u7ae0");
+    CHECK(Tidy(L"\u5b8c\u6210 \uff0c \u597d") == L"\u5b8c\u6210\uff0c\u597d");   // full-width punctuation counts as CJK
+    CHECK(Tidy(L"13 \uff1a 41") == L"13\uff1a41");
+    CHECK(Tidy(L"1 \u00b7 5 \u5c0f\u65f6") == L"1.5 \u5c0f\u65f6");
+    CHECK(Tidy(L"2 \u4e00 3 \u5206\u949f") == L"2-3 \u5206\u949f");
+    CHECK(Tidy(L"\u7b2c \u4e00 \u7ae0") == L"\u7b2c\u4e00\u7ae0");   // a real "one" stays
+    CHECK(HasCjk(L"abc\u4e2d") && !HasCjk(L"abc 123"));
+    CHECK(CountCjkLetters(L"v1\uff0c5 \u4e2d\u6587") == 2);   // the full-width comma is not a letter
+}
+
+int main() {
+    TestGuides();
+    TestOcrText();
+    TestGeo();
+    TestDocument();
+    TestRectFromPoints();
+    TestHitGrip();
+    TestDragGrip();
+    TestPolygon();
+    TestRectI();
+    printf("%d checks, %d failed\n", g_total, g_fail);
+    return g_fail ? 1 : 0;
+}
