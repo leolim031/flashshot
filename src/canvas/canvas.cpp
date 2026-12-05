@@ -1,0 +1,825 @@
+#include "common.h"
+#include "canvas/canvas.h"
+#include <imm.h>
+
+using namespace ui;
+using geo::Pt;
+
+const uint32_t Canvas::kPalette[8] = { 0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x0A84FF, 0xAF52DE, 0x000000, 0xFFFFFF };
+
+Canvas::Canvas() { styles_[(int)Tool::Highlighter].color = 2; }
+
+bool Canvas::HasSizes(Tool t) {
+    return t == Tool::Pen || t == Tool::Highlighter || t == Tool::Rect || t == Tool::Ellipse || t == Tool::Arrow || t == Tool::Line ||
+           t == Tool::Text || t == Tool::Mosaic || t == Tool::Number;
+}
+
+bool Canvas::HasColors(Tool t) { return HasSizes(t) && t != Tool::Mosaic; }
+
+float Canvas::SizeValue(Tool t) const {
+    static const float stroke[3] = { 2, 4, 7 }, hl[3] = { 14, 22, 34 }, text[3] = { 16, 24, 36 }, num[3] = { 22, 30, 40 },
+                       block[3] = { 8, 14, 22 };
+    const int i = std::clamp(styles_[(int)t].size, 0, 2);
+    const float* v = t == Tool::Highlighter ? hl : t == Tool::Text ? text : t == Tool::Number ? num : t == Tool::Mosaic ? block : stroke;
+    return v[i] * uiScale;
+}
+
+void Canvas::SetTool(Tool t) {
+    if (editing_) CommitText();
+    drag_ = Drag::None;
+    tool_ = t;
+    if (t != Tool::None) sel_ = -1;
+    Changed();
+}
+
+bool Canvas::InBounds(D2D1_POINT_2F p) const {
+    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return true;
+    return p.x >= bounds.left && p.x < bounds.right && p.y >= bounds.top && p.y < bounds.bottom;
+}
+
+void Canvas::Deselect() {
+    if (sel_ < 0) return;
+    sel_ = -1;
+    Changed();
+}
+
+void Canvas::Clear() {
+    guide_ = Guide::None;
+    doc.Reset();
+    renderer.ClearSource();
+    drag_ = Drag::None;
+    editing_ = false;
+    sel_ = -1;
+    tool_ = Tool::None;
+}
+
+void Canvas::Undo() {
+    if (editing_) CommitText();
+    if (doc.Undo()) {
+        sel_ = -1;
+        Changed();
+    }
+}
+
+void Canvas::Redo() {
+    if (editing_) CommitText();
+    if (doc.Redo()) {
+        sel_ = -1;
+        Changed();
+    }
+}
+
+void Canvas::AddImage(std::shared_ptr<Image> img, D2D1_POINT_2F topLeft) {
+    if (!img || img->empty()) return;
+    if (editing_) CommitText();
+    Shape s;
+    s.kind = ShapeKind::Image;
+    s.image = img;
+    s.pts = { topLeft, Pt(topLeft.x + img->w, topLeft.y + img->h) };
+    DocState before = doc.cur;
+    doc.cur.shapes.push_back(std::make_shared<const Shape>(std::move(s)));
+    doc.PushUndo(before);
+    tool_ = Tool::None;
+    sel_ = (int)doc.cur.shapes.size() - 1;
+    Changed();
+}
+
+// ---------------------------------------------------------------- handles
+
+std::vector<Canvas::Handle> Canvas::Handles(const Shape& s) const {
+    std::vector<Handle> h;
+    if (geo::IsSegment(s.kind) && s.pts.size() >= 2) {
+        h.push_back({ s.pts[0], 0 });
+        h.push_back({ s.pts[1], 1 });
+    } else if (s.kind != ShapeKind::Text && s.kind != ShapeKind::Number) {
+        const D2D1_RECT_F b = geo::Box(s);
+        const float xs[3] = { b.left, (b.left + b.right) / 2, b.right }, ys[3] = { b.top, (b.top + b.bottom) / 2, b.bottom };
+        int id = 0;
+        for (int j = 0; j < 3; ++j)
+            for (int i = 0; i < 3; ++i) {
+                if (i == 1 && j == 1) continue;
+                h.push_back({ Pt(xs[i], ys[j]), id++ });   // 0 LT, 1 T, 2 RT, 3 L, 4 R, 5 LB, 6 B, 7 RB
+            }
+    }
+    return h;
+}
+
+int Canvas::HitHandle(D2D1_POINT_2F p) const {
+    if (sel_ < 0 || sel_ >= (int)doc.cur.shapes.size()) return -1;
+    const float reach = 7.f * uiScale / zoom;
+    for (auto& h : Handles(*doc.cur.shapes[(size_t)sel_]))
+        if (geo::Dist(p, h.pos) <= reach) return h.id;
+    return -1;
+}
+
+bool Canvas::WouldHit(D2D1_POINT_2F p) const {
+    if (OverGuide(p)) return true;
+    if (tool_ != Tool::None) return false;
+    return HitHandle(p) >= 0 || geo::HitTop(doc.cur, p, Tol()) >= 0;
+}
+
+LPCWSTR Canvas::CursorAt(D2D1_POINT_2F p) const {
+    if (editing_) {
+        const D2D1_RECT_F b = geo::Box(draft_);
+        if (p.x >= b.left - 4 && p.x <= b.right + 4 && p.y >= b.top - 4 && p.y <= b.bottom + 4) return IDC_IBEAM;
+    }
+    if (OverGuide(p)) return IDC_SIZEALL;
+    switch (tool_) {
+    case Tool::None: {
+        const int h = HitHandle(p);
+        if (h >= 0) {
+            const Shape& s = *doc.cur.shapes[(size_t)sel_];
+            if (geo::IsSegment(s.kind)) return IDC_CROSS;
+            static const LPCWSTR cur[8] = { IDC_SIZENWSE, IDC_SIZENS, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE };
+            return cur[h];
+        }
+        return geo::HitTop(doc.cur, p, Tol()) >= 0 ? IDC_SIZEALL : nullptr;
+    }
+    case Tool::Text: return InBounds(p) ? IDC_IBEAM : nullptr;
+    case Tool::Crop: return nullptr;
+    case Tool::Eraser: return IDC_HAND;
+    default: return InBounds(p) ? IDC_CROSS : nullptr;
+    }
+}
+
+// ---------------------------------------------------------------- mouse
+
+Shape Canvas::NewShape(ShapeKind k, D2D1_POINT_2F p) const {
+    Shape s;
+    s.kind = k;
+    s.pts = { p };
+    const Tool t = tool_;
+    s.rgb = kPalette[std::clamp(styles_[(int)t].color, 0, 7)];
+    s.width = SizeValue(t);
+    return s;
+}
+
+void Canvas::EraseAt(D2D1_POINT_2F p) {
+    auto& v = doc.cur.shapes;
+    bool any = false;
+    for (int i = (int)v.size() - 1; i >= 0; --i)
+        if (!v[(size_t)i]->locked && geo::Hit(*v[(size_t)i], p, Tol())) {
+            v.erase(v.begin() + i);
+            any = true;
+        }
+    if (any) Changed();
+}
+
+bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
+    (void)shift;
+    if (editing_) {
+        const D2D1_RECT_F b = geo::Box(draft_);
+        if (p.x >= b.left - 4 && p.x <= b.right + 4 && p.y >= b.top - 4 && p.y <= b.bottom + 4) {
+            if (auto layout = MakeTextLayout(draft_.text, draft_.fontSize)) {   // click inside the text: move the caret
+                BOOL trailing = FALSE, inside = FALSE;
+                DWRITE_HIT_TEST_METRICS m{};
+                layout->HitTestPoint(p.x - draft_.pts[0].x, p.y - draft_.pts[0].y, &trailing, &inside, &m);
+                caret_ = std::min(draft_.text.size(), (size_t)m.textPosition + (trailing ? m.length : 0));
+                PlaceIme();
+                Changed();
+            }
+            return true;
+        }
+        CommitText();
+    }
+    if (OverGuide(p)) {   // dragging the ruler / protractor body moves it
+        drag_ = Drag::Guide;
+        start_ = p;
+        guideStart_ = guide_ == Guide::Ruler ? ruler_.c : arc_.c;
+        return true;
+    }
+    switch (tool_) {
+    case Tool::None: {
+        const int h = HitHandle(p);
+        if (h >= 0) {
+            drag_ = Drag::Resize;
+            handle_ = h;
+        } else {
+            const int i = geo::HitTop(doc.cur, p, Tol());
+            if (i < 0) {
+                Deselect();
+                return false;
+            }
+            sel_ = i;
+            drag_ = Drag::Move;
+        }
+        before_ = doc.cur;
+        orig_ = *doc.cur.shapes[(size_t)sel_];
+        start_ = p;
+        moved_ = false;
+        Changed();
+        return true;
+    }
+    case Tool::Crop:
+        return false;
+    case Tool::Eraser:
+        drag_ = Drag::Erase;
+        before_ = doc.cur;
+        EraseAt(p);
+        return true;
+    case Tool::Text: {
+        int hit = -1;
+        for (int i = (int)doc.cur.shapes.size() - 1; i >= 0 && hit < 0; --i)
+            if (doc.cur.shapes[(size_t)i]->kind == ShapeKind::Text && geo::Hit(*doc.cur.shapes[(size_t)i], p, Tol())) hit = i;
+        if (hit < 0 && !InBounds(p)) return false;
+        BeginText(p, hit);
+        return true;
+    }
+    case Tool::Number: {
+        if (!InBounds(p)) return false;
+        Shape s = NewShape(ShapeKind::Number, p);
+        s.number = geo::NextNumber(doc.cur);
+        DocState before = doc.cur;
+        doc.cur.shapes.push_back(std::make_shared<const Shape>(std::move(s)));
+        doc.PushUndo(before);
+        Changed();
+        return true;
+    }
+    default:
+        break;
+    }
+    if (!InBounds(p)) return false;
+    ShapeKind k = ShapeKind::Pen;
+    switch (tool_) {
+    case Tool::Highlighter: k = ShapeKind::Highlight; break;
+    case Tool::Rect: k = ShapeKind::Rect; break;
+    case Tool::Ellipse: k = ShapeKind::Ellipse; break;
+    case Tool::Arrow: k = ShapeKind::Arrow; break;
+    case Tool::Line: k = ShapeKind::Line; break;
+    case Tool::Mosaic: k = mosaicBrush ? ShapeKind::MosaicPen : ShapeKind::MosaicRect; break;
+    default: break;
+    }
+    draft_ = NewShape(k, p);
+    if (tool_ == Tool::Mosaic) {
+        draft_.blur = mosaicBlur;
+        draft_.block = SizeValue(Tool::Mosaic);
+        draft_.width = draft_.block * 2.8f;   // brush diameter follows the block size
+    }
+    if (!geo::IsStroke(k)) draft_.pts.push_back(p);
+    // A pen stroke that starts right next to the ruler or protractor follows its edge.
+    snapSide_ = 0;
+    snapArc_ = false;
+    if (k == ShapeKind::Pen || k == ShapeKind::Highlight) {
+        const float reach = 26.f * uiScale / zoom;
+        if (guide_ == Guide::Ruler) snapSide_ = guide::RulerSide(ruler_, p, reach);
+        else if (guide_ == Guide::Protractor) snapArc_ = guide::NearArc(arc_, p, reach);
+        draft_.pts[0] = SnapStroke(p);
+    }
+    start_ = p;
+    drag_ = Drag::Create;
+    Changed();
+    return true;
+}
+
+void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
+    switch (drag_) {
+    case Drag::Guide: {
+        const D2D1_POINT_2F c = Pt(guideStart_.x + p.x - start_.x, guideStart_.y + p.y - start_.y);
+        if (guide_ == Guide::Ruler) ruler_.c = c;
+        else arc_.c = c;
+        Changed();
+        break;
+    }
+    case Drag::Create:
+        if (geo::IsStroke(draft_.kind)) {
+            p = SnapStroke(p);
+            if (geo::Dist(p, draft_.pts.back()) >= 0.75f / zoom) draft_.pts.push_back(p);
+        } else {
+            draft_.pts[1] = shift ? geo::Constrain(draft_.kind, draft_.pts[0], p) : p;
+        }
+        Changed();
+        break;
+    case Drag::Move: {
+        const float dx = p.x - start_.x, dy = p.y - start_.y;
+        if (!moved_ && std::hypot(dx, dy) < 2.f / zoom) break;
+        moved_ = true;
+        doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(geo::Translate(orig_, dx, dy));
+        Changed();
+        break;
+    }
+    case Drag::Resize: {
+        moved_ = true;
+        Shape s = orig_;
+        if (geo::IsSegment(orig_.kind)) {
+            const int other = handle_ == 0 ? 1 : 0;
+            s.pts[(size_t)handle_] = shift ? geo::Constrain(s.kind, s.pts[(size_t)other], p) : p;
+        } else {
+            const D2D1_RECT_F from = geo::Box(orig_);
+            D2D1_RECT_F to = from;
+            const bool L = handle_ == 0 || handle_ == 3 || handle_ == 5, R = handle_ == 2 || handle_ == 4 || handle_ == 7;
+            const bool T = handle_ <= 2, B = handle_ >= 5;
+            if (L) to.left = p.x;
+            if (R) to.right = p.x;
+            if (T) to.top = p.y;
+            if (B) to.bottom = p.y;
+            // Corner drags keep the aspect ratio for images by default; Shift toggles it for everything.
+            const bool corner = (L || R) && (T || B);
+            const float fw = from.right - from.left, fh = from.bottom - from.top;
+            if (corner && fw > 1 && fh > 1 && ((orig_.kind == ShapeKind::Image) != shift)) {
+                const float sc = std::max(std::fabs(to.right - to.left) / fw, std::fabs(to.bottom - to.top) / fh);
+                const float w = fw * sc * ((to.right - to.left) < 0 ? -1.f : 1.f), h = fh * sc * ((to.bottom - to.top) < 0 ? -1.f : 1.f);
+                if (L) to.left = to.right - w; else to.right = to.left + w;
+                if (T) to.top = to.bottom - h; else to.bottom = to.top + h;
+            }
+            s = geo::MapBox(orig_, from, to);
+        }
+        doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(std::move(s));
+        Changed();
+        break;
+    }
+    case Drag::Erase:
+        EraseAt(p);
+        break;
+    default:
+        break;
+    }
+}
+
+void Canvas::MouseUp(D2D1_POINT_2F p, bool shift) {
+    const Drag d = drag_;
+    if (d == Drag::None) return;
+    MouseMove(p, shift);
+    drag_ = Drag::None;
+    switch (d) {
+    case Drag::Create: {
+        const bool ok = geo::IsStroke(draft_.kind) || geo::Dist(draft_.pts[0], draft_.pts[1]) >= 3.f / zoom;
+        if (ok) {
+            DocState before = doc.cur;
+            doc.cur.shapes.push_back(std::make_shared<const Shape>(draft_));
+            doc.PushUndo(before);
+        }
+        break;
+    }
+    case Drag::Move:
+    case Drag::Resize:
+        if (moved_) doc.PushUndo(before_);
+        break;
+    case Drag::Erase:
+        if (doc.cur.shapes.size() != before_.shapes.size()) doc.PushUndo(before_);
+        break;
+    default:
+        break;
+    }
+    Changed();
+}
+
+// ---------------------------------------------------------------- ruler / protractor
+
+void Canvas::ToggleGuide(Guide g) {
+    if (guide_ == g) {
+        guide_ = Guide::None;
+    } else {
+        guide_ = g;
+        const float k = uiScale / zoom;
+        if (g == Guide::Ruler) {
+            ruler_.c = guideHome;
+            ruler_.halfLen = 420 * k;
+            ruler_.halfThick = 38 * k;
+        } else {
+            arc_.c = guideHome;
+            arc_.radius = 190 * k;
+        }
+    }
+    Changed();
+}
+
+bool Canvas::OverGuide(D2D1_POINT_2F p) const {
+    if (editing_) return false;
+    if (guide_ == Guide::Ruler) return guide::InRuler(ruler_, p);
+    if (guide_ == Guide::Protractor) return guide::InArc(arc_, p);
+    return false;
+}
+
+D2D1_POINT_2F Canvas::SnapStroke(D2D1_POINT_2F p) const {
+    if (snapSide_ != 0) return guide::SnapToRuler(ruler_, p, snapSide_, draft_.width / 2);
+    if (snapArc_) return guide::SnapToArc(arc_, p, draft_.width / 2);
+    return p;
+}
+
+bool Canvas::Wheel(D2D1_POINT_2F p, float notches, bool fine) {
+    if (!OverGuide(p)) return false;
+    if (guide_ == Guide::Ruler) {
+        ruler_.angle = std::fmod(ruler_.angle + notches * (fine ? 1.f : 5.f), 360.f);
+    } else {
+        const float k = uiScale / zoom;
+        arc_.radius = std::clamp(arc_.radius * std::pow(1.08f, notches), 70 * k, 900 * k);
+    }
+    Changed();
+    return true;
+}
+
+void Canvas::DrawGuide(UiRes& r) {
+    if (guide_ == Guide::None) return;
+    auto* dc = r.dc;
+    const float k = uiScale / zoom;   // one DIP in document units
+    const D2D1_COLOR_F body = Rgb(0xF4F4F4, 0.62f), edge = Rgb(0x000000, 0.55f), ink = Rgb(0x000000, 0.72f);
+    if (guide_ == Guide::Ruler) {
+        D2D1_MATRIX_3X2_F old;
+        dc->GetTransform(&old);
+        dc->SetTransform(D2D1::Matrix3x2F::Rotation(ruler_.angle, ruler_.c) * old);
+        const float L = ruler_.halfLen, T = ruler_.halfThick;
+        const D2D1_RECT_F rc = D2D1::RectF(ruler_.c.x - L, ruler_.c.y - T, ruler_.c.x + L, ruler_.c.y + T);
+        dc->FillRectangle(rc, r.Color(body));
+        dc->DrawRectangle(rc, r.Color(edge), k);
+        const float step = 10 * k;
+        int i = 0;
+        for (float x = 0; x <= L; x += step, ++i) {
+            const float len = (i % 10 == 0 ? 14 : i % 5 == 0 ? 10 : 6) * k;
+            for (float sx : { ruler_.c.x + x, ruler_.c.x - x }) {
+                dc->DrawLine(Pt(sx, rc.top), Pt(sx, rc.top + len), r.Color(ink), k);
+                dc->DrawLine(Pt(sx, rc.bottom), Pt(sx, rc.bottom - len), r.Color(ink), k);
+            }
+        }
+        float a = std::fmod(ruler_.angle, 180.f);
+        if (a < 0) a += 180.f;
+        DrawLabel(r, Format(L"%.0f°", a), D2D1::RectF(ruler_.c.x - 60 * k, ruler_.c.y - 14 * k, ruler_.c.x + 60 * k, ruler_.c.y + 14 * k),
+                  14 * k, ink, 0, 600);
+        dc->SetTransform(old);
+    } else {
+        const float R = arc_.radius;
+        dc->FillEllipse(D2D1::Ellipse(arc_.c, R, R), r.Color(Rgb(0xF4F4F4, 0.5f)));
+        dc->DrawEllipse(D2D1::Ellipse(arc_.c, R, R), r.Color(edge), k);
+        for (int d = 0; d < 360; d += 5) {
+            const float a = d * 3.14159265f / 180.f, c = std::cos(a), s = std::sin(a);
+            const float len = (d % 30 == 0 ? 14 : d % 15 == 0 ? 10 : 6) * k;
+            dc->DrawLine(Pt(arc_.c.x + c * R, arc_.c.y - s * R), Pt(arc_.c.x + c * (R - len), arc_.c.y - s * (R - len)), r.Color(ink), k);
+            if (d % 30 == 0) {
+                const float lr = R - 30 * k;
+                const D2D1_POINT_2F lp = Pt(arc_.c.x + c * lr, arc_.c.y - s * lr);
+                DrawLabel(r, std::to_wstring(d), D2D1::RectF(lp.x - 24 * k, lp.y - 10 * k, lp.x + 24 * k, lp.y + 10 * k), 11 * k, ink, 0, 600);
+            }
+        }
+        dc->DrawLine(Pt(arc_.c.x - 8 * k, arc_.c.y), Pt(arc_.c.x + 8 * k, arc_.c.y), r.Color(ink), k);
+        dc->DrawLine(Pt(arc_.c.x, arc_.c.y - 8 * k), Pt(arc_.c.x, arc_.c.y + 8 * k), r.Color(ink), k);
+    }
+}
+
+// ---------------------------------------------------------------- text editing
+
+void Canvas::BeginText(D2D1_POINT_2F p, int existing) {
+    before_ = doc.cur;
+    if (existing >= 0) {
+        draft_ = *doc.cur.shapes[(size_t)existing];
+        doc.cur.shapes.erase(doc.cur.shapes.begin() + existing);
+        editIndex_ = existing;
+    } else {
+        draft_ = NewShape(ShapeKind::Text, p);
+        draft_.fontSize = SizeValue(Tool::Text);
+        draft_.text.clear();
+        float h = draft_.fontSize * 1.33f;
+        if (auto layout = MakeTextLayout(L" ", draft_.fontSize)) {
+            DWRITE_TEXT_METRICS m{};
+            layout->GetMetrics(&m);
+            h = m.height;
+        }
+        draft_.pts = { Pt(p.x, p.y - h / 2), Pt(p.x, p.y + h / 2) };
+        editIndex_ = -1;
+    }
+    editing_ = true;
+    sel_ = -1;
+    caret_ = draft_.text.size();
+    MeasureDraft();
+    if (hwnd) SetFocus(hwnd);
+    PlaceIme();
+    Changed();
+}
+
+void Canvas::MeasureDraft() {
+    float w = 2.f, h = draft_.fontSize * 1.33f;
+    // A trailing newline has no glyphs: measure with a placeholder so the box grows with the caret line.
+    std::wstring t = draft_.text.empty() || draft_.text.back() == L'\n' ? draft_.text + L" " : draft_.text;
+    if (auto layout = MakeTextLayout(t, draft_.fontSize)) {
+        DWRITE_TEXT_METRICS m{};
+        layout->GetMetrics(&m);
+        w = std::max(w, m.widthIncludingTrailingWhitespace);
+        h = m.height;
+    }
+    draft_.pts.resize(2);
+    draft_.pts[1] = Pt(draft_.pts[0].x + w, draft_.pts[0].y + h);
+}
+
+D2D1_POINT_2F Canvas::CaretPos(float& height) const {
+    height = draft_.fontSize * 1.33f;
+    float x = 0, y = 0;
+    std::wstring t = draft_.text + L" ";
+    if (auto layout = MakeTextLayout(t, draft_.fontSize)) {
+        DWRITE_HIT_TEST_METRICS m{};
+        if (SUCCEEDED(layout->HitTestTextPosition((UINT32)std::min(caret_, draft_.text.size()), FALSE, &x, &y, &m))) height = m.height;
+    }
+    return Pt(draft_.pts[0].x + x, draft_.pts[0].y + y);
+}
+
+void Canvas::PlaceIme() {
+    if (!hwnd || !editing_) return;
+    HIMC imc = ImmGetContext(hwnd);
+    if (!imc) return;
+    float h = 0;
+    const D2D1_POINT_2F c = CaretPos(h);
+    COMPOSITIONFORM cf{};
+    cf.dwStyle = CFS_POINT;
+    cf.ptCurrentPos = { (LONG)(viewOrigin.x + c.x * zoom), (LONG)(viewOrigin.y + c.y * zoom) };
+    ImmSetCompositionWindow(imc, &cf);
+    LOGFONTW lf{};
+    lf.lfHeight = -(LONG)std::lround(draft_.fontSize * zoom);
+    lf.lfWeight = FW_SEMIBOLD;
+    wcscpy_s(lf.lfFaceName, L"Microsoft YaHei UI");
+    ImmSetCompositionFontW(imc, &lf);
+    ImmReleaseContext(hwnd, imc);
+}
+
+void Canvas::InsertText(const std::wstring& s) {
+    caret_ = std::min(caret_, draft_.text.size());
+    draft_.text.insert(caret_, s);
+    caret_ += s.size();
+    MeasureDraft();
+    PlaceIme();
+    Changed();
+}
+
+void Canvas::CommitText() {
+    if (!editing_) return;
+    editing_ = false;
+    // Trailing blank lines are not worth keeping.
+    while (!draft_.text.empty() && (draft_.text.back() == L'\n' || draft_.text.back() == L' ')) draft_.text.pop_back();
+    if (!draft_.text.empty()) {
+        MeasureDraft();
+        auto sp = std::make_shared<const Shape>(draft_);
+        auto& v = doc.cur.shapes;
+        if (editIndex_ >= 0 && editIndex_ <= (int)v.size()) v.insert(v.begin() + editIndex_, sp);
+        else v.push_back(sp);
+    }
+    bool changed = doc.cur.shapes.size() != before_.shapes.size();
+    for (size_t i = 0; !changed && i < doc.cur.shapes.size(); ++i) {
+        const Shape& a = *doc.cur.shapes[i];
+        const Shape& b = *before_.shapes[i];
+        changed = &a != &b && (a.kind != b.kind || a.text != b.text || a.rgb != b.rgb || a.fontSize != b.fontSize);
+    }
+    if (changed) doc.PushUndo(before_);
+    editIndex_ = -1;
+    Changed();
+}
+
+void Canvas::StyleChanged() {
+    if (editing_) {
+        draft_.rgb = kPalette[std::clamp(styles_[(int)Tool::Text].color, 0, 7)];
+        draft_.fontSize = SizeValue(Tool::Text);
+        MeasureDraft();
+        PlaceIme();
+    }
+    Changed();
+}
+
+// ---------------------------------------------------------------- keyboard
+
+bool Canvas::KeyDown(UINT vk, bool ctrl, bool shift) {
+    if (editing_) {
+        std::wstring& t = draft_.text;
+        caret_ = std::min(caret_, t.size());
+        auto isLow = [&](size_t i) { return i < t.size() && t[i] >= 0xDC00 && t[i] <= 0xDFFF; };
+        switch (vk) {
+        case VK_ESCAPE:
+            CommitText();
+            return true;
+        case VK_RETURN:
+            if (ctrl) CommitText();
+            return true;   // plain Enter arrives as a character and inserts a line break
+        case VK_BACK:
+            if (caret_ > 0) {
+                size_t n = (caret_ >= 2 && isLow(caret_ - 1)) ? 2 : 1;
+                t.erase(caret_ - n, n);
+                caret_ -= n;
+            }
+            break;
+        case VK_DELETE:
+            if (caret_ < t.size()) t.erase(caret_, isLow(caret_ + 1) ? 2 : 1);
+            break;
+        case VK_LEFT:
+            if (caret_ > 0) caret_ -= (caret_ >= 2 && isLow(caret_ - 1)) ? 2 : 1;
+            break;
+        case VK_RIGHT:
+            if (caret_ < t.size()) caret_ += isLow(caret_ + 1) ? 2 : 1;
+            break;
+        case VK_HOME:
+            while (caret_ > 0 && t[caret_ - 1] != L'\n') --caret_;
+            break;
+        case VK_END:
+            while (caret_ < t.size() && t[caret_] != L'\n') ++caret_;
+            break;
+        case 'V':
+            if (ctrl && OpenClipboard(hwnd)) {
+                if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                    if (auto* p = (const wchar_t*)GlobalLock(h)) {
+                        std::wstring s = p;
+                        GlobalUnlock(h);
+                        s.erase(std::remove(s.begin(), s.end(), L'\r'), s.end());
+                        CloseClipboard();
+                        InsertText(s);
+                        return true;
+                    }
+                }
+                CloseClipboard();
+            }
+            return true;
+        case 'Z':
+        case 'Y':
+            if (!ctrl) return true;
+            CommitText();
+            if (vk == 'Z' && !shift) Undo();
+            else Redo();
+            return true;
+        default:
+            return !ctrl;   // typing keys belong to the text; Ctrl shortcuts fall through to the host
+        }
+        MeasureDraft();
+        PlaceIme();
+        Changed();
+        return true;
+    }
+    if (ctrl && vk == 'Z') {
+        if (shift) Redo();
+        else Undo();
+        return true;
+    }
+    if (ctrl && vk == 'Y') {
+        Redo();
+        return true;
+    }
+    if (vk == VK_ESCAPE) {
+        if (drag_ == Drag::Create) {
+            drag_ = Drag::None;
+            Changed();
+            return true;
+        }
+        if (sel_ >= 0) {
+            Deselect();
+            return true;
+        }
+        return false;
+    }
+    if (sel_ >= 0 && sel_ < (int)doc.cur.shapes.size() && drag_ == Drag::None) {
+        if (vk == VK_DELETE || vk == VK_BACK) {
+            DocState before = doc.cur;
+            doc.cur.shapes.erase(doc.cur.shapes.begin() + sel_);
+            doc.PushUndo(before);
+            sel_ = -1;
+            Changed();
+            return true;
+        }
+        if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN) {
+            const float step = shift ? 10.f : 1.f;
+            const float dx = vk == VK_LEFT ? -step : vk == VK_RIGHT ? step : 0, dy = vk == VK_UP ? -step : vk == VK_DOWN ? step : 0;
+            DocState before = doc.cur;
+            doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(geo::Translate(*doc.cur.shapes[(size_t)sel_], dx, dy));
+            doc.PushUndo(before);
+            Changed();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Canvas::Char(wchar_t ch) {
+    if (!editing_) return false;
+    if (ch == L'\r') InsertText(L"\n");
+    else if (ch >= 32 && ch != 127) InsertText(std::wstring(1, ch));
+    return true;
+}
+
+// ---------------------------------------------------------------- drawing
+
+void Canvas::DrawShapes(UiRes& r) {
+    renderer.DrawAll(r, doc.cur);
+    if (drag_ == Drag::Create || editing_) renderer.Draw(r, draft_);
+}
+
+void Canvas::DrawUi(UiRes& r) {
+    DrawGuide(r);
+    auto* dc = r.dc;
+    const float px = 1.f / zoom;
+    const D2D1_COLOR_F accent = Rgb(kAccent);
+    if (sel_ >= 0 && sel_ < (int)doc.cur.shapes.size()) {
+        const Shape& s = *doc.cur.shapes[(size_t)sel_];
+        if (!geo::IsSegment(s.kind)) {
+            D2D1_RECT_F b = geo::Bounds(s);
+            const float g = 3.f * uiScale * px;
+            b = D2D1::RectF(b.left - g, b.top - g, b.right + g, b.bottom + g);
+            dc->DrawRectangle(b, r.Color(Rgb(0xFFFFFF, 0.9f)), std::max(1.f, uiScale) * px);
+            dc->DrawRectangle(b, r.Color(accent), std::max(1.f, uiScale) * px, DashStroke());
+        }
+        const float hr = 4.f * uiScale * px;
+        for (auto& h : Handles(s)) {
+            auto e = D2D1::Ellipse(h.pos, hr, hr);
+            dc->FillEllipse(e, r.Color(Rgb(0xFFFFFF)));
+            dc->DrawEllipse(e, r.Color(accent), std::max(1.f, uiScale) * px);
+        }
+    }
+    if (editing_) {
+        D2D1_RECT_F b = geo::Box(draft_);
+        const float g = 4.f * uiScale * px;
+        b = D2D1::RectF(b.left - g, b.top - g, b.right + g, b.bottom + g);
+        dc->DrawRectangle(b, r.Color(Rgb(0xFFFFFF, 0.9f)), px);
+        dc->DrawRectangle(b, r.Color(accent), px, DashStroke());
+        float h = 0;
+        const D2D1_POINT_2F c = CaretPos(h);
+        dc->DrawLine(c, Pt(c.x, c.y + h), r.Color(Rgb(draft_.rgb)), std::max(1.f, 1.5f * uiScale) * px);
+    }
+}
+
+// ---------------------------------------------------------------- toolbars
+
+void AddToolButtons(Toolbar& bar, bool withCrop) {
+    struct T {
+        Tool tool;
+        Icon icon;
+        const wchar_t* tip;
+    };
+    static const T tools[] = {
+        { Tool::Pen, Icon::Pen, L"画笔" },         { Tool::Highlighter, Icon::Highlighter, L"荧光笔" },
+        { Tool::Rect, Icon::Rect, L"矩形" },       { Tool::Ellipse, Icon::Ellipse, L"椭圆" },
+        { Tool::Arrow, Icon::Arrow, L"箭头" },     { Tool::Line, Icon::Line, L"直线" },
+        { Tool::Text, Icon::Text, L"文字" },       { Tool::Mosaic, Icon::Mosaic, L"马赛克 / 模糊" },
+        { Tool::Number, Icon::Number, L"序号" },   { Tool::Eraser, Icon::Eraser, L"橡皮" },
+    };
+    for (auto& t : tools) bar.Add(barid::ToolBase + (int)t.tool, t.icon, t.tip);
+    if (withCrop) bar.Add(barid::ToolBase + (int)Tool::Crop, Icon::Crop, L"裁剪");
+    bar.AddSeparator();
+    bar.Add(barid::Ruler, Icon::Ruler, L"尺子（拖动移动，滚轮旋转，画笔贴边画直线）");
+    bar.Add(barid::Protractor, Icon::Protractor, L"量角器（拖动移动，滚轮缩放，画笔贴边画弧线）");
+    bar.AddSeparator();
+    bar.Add(barid::Undo, Icon::Undo, L"撤销 (Ctrl+Z)");
+    bar.Add(barid::Redo, Icon::Redo, L"重做 (Ctrl+Y)");
+}
+
+void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
+    const Tool t = c.tool();
+    for (auto& it : main.items) {
+        if (it.separator) continue;
+        if (it.id >= barid::ToolBase && it.id < barid::ToolBase + (int)Tool::Count) it.toggled = it.id - barid::ToolBase == (int)t;
+        else if (it.id == barid::Ruler) it.toggled = c.guide() == Guide::Ruler;
+        else if (it.id == barid::Protractor) it.toggled = c.guide() == Guide::Protractor;
+        else if (it.id == barid::Undo) it.enabled = c.doc.CanUndo() || c.EditingText();
+        else if (it.id == barid::Redo) it.enabled = c.doc.CanRedo();
+    }
+    std::vector<TbItem> items;
+    auto push = [&](TbItem i) { items.push_back(i); };
+    if (t == Tool::Mosaic) {
+        TbItem a{ barid::MosaicBrush, Icon::Pen, L"涂抹" };
+        a.toggled = c.mosaicBrush;
+        push(a);
+        TbItem b{ barid::MosaicBlur, Icon::Blur, L"模糊" };
+        b.toggled = c.mosaicBlur;
+        push(b);
+        TbItem sep;
+        sep.separator = true;
+        push(sep);
+    }
+    if (Canvas::HasSizes(t)) {
+        static const wchar_t* tips[3] = { L"细", L"中", L"粗" };
+        for (int i = 0; i < 3; ++i) {
+            TbItem d{ barid::SizeBase + i, Icon::None, tips[i] };
+            d.dot = 5.f + i * 4.f;
+            d.toggled = c.Style(t).size == i;
+            push(d);
+        }
+    }
+    if (Canvas::HasColors(t)) {
+        TbItem sep;
+        sep.separator = true;
+        push(sep);
+        for (int i = 0; i < 8; ++i) {
+            TbItem s{ barid::ColorBase + i, Icon::None, L"" };
+            s.swatch = true;
+            s.rgb = Canvas::kPalette[i];
+            s.toggled = c.Style(t).color == i;
+            push(s);
+        }
+    }
+    props.items = std::move(items);
+    props.visible = !props.items.empty();
+}
+
+bool HandleBarClick(int id, Canvas& c) {
+    const Tool t = c.tool();
+    if (id >= barid::ToolBase && id < barid::ToolBase + (int)Tool::Count) {
+        const Tool want = (Tool)(id - barid::ToolBase);
+        c.SetTool(want == t ? Tool::None : want);   // clicking the active tool switches back to select / move
+        return true;
+    }
+    if (id == barid::Ruler) { c.ToggleGuide(Guide::Ruler); return true; }
+    if (id == barid::Protractor) { c.ToggleGuide(Guide::Protractor); return true; }
+    if (id == barid::Undo) { c.Undo(); return true; }
+    if (id == barid::Redo) { c.Redo(); return true; }
+    if (id >= barid::SizeBase && id < barid::SizeBase + 3) {
+        c.Style(t).size = id - barid::SizeBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id >= barid::ColorBase && id < barid::ColorBase + 8) {
+        c.Style(t).color = id - barid::ColorBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id == barid::MosaicBrush) { c.mosaicBrush = !c.mosaicBrush; c.StyleChanged(); return true; }
+    if (id == barid::MosaicBlur) { c.mosaicBlur = !c.mosaicBlur; c.StyleChanged(); return true; }
+    return false;
+}
