@@ -11,7 +11,7 @@ Canvas::Canvas() { styles_[(int)Tool::Highlighter].color = 2; }
 
 bool Canvas::HasSizes(Tool t) {
     return t == Tool::Pen || t == Tool::Highlighter || t == Tool::Rect || t == Tool::Ellipse || t == Tool::Arrow || t == Tool::Line ||
-           t == Tool::Text || t == Tool::Mosaic || t == Tool::Number;
+           t == Tool::Text || t == Tool::Mosaic || t == Tool::Number || t == Tool::Cross;
 }
 
 bool Canvas::HasColors(Tool t) { return HasSizes(t) && t != Tool::Mosaic; }
@@ -20,6 +20,7 @@ float Canvas::SizeValue(Tool t) const {
     static const float stroke[3] = { 2, 4, 7 }, hl[3] = { 14, 22, 34 }, text[3] = { 16, 24, 36 }, num[3] = { 22, 30, 40 },
                        block[3] = { 8, 14, 22 };
     const int i = std::clamp(styles_[(int)t].size, 0, 2);
+    if (t == Tool::Cross) return CrossStroke(crossSize_ * uiScale);
     const float* v = t == Tool::Highlighter ? hl : t == Tool::Text ? text : t == Tool::Number ? num : t == Tool::Mosaic ? block : stroke;
     return v[i] * uiScale;
 }
@@ -30,6 +31,32 @@ void Canvas::SetTool(Tool t) {
     tool_ = t;
     if (t != Tool::None) sel_ = -1;
     Changed();
+}
+
+// ---------------------------------------------------------------- cross mark
+
+float Canvas::CrossStroke(float side) const {
+    static const float ratio[3] = { 0.09f, 0.15f, 0.23f };
+    return std::max(1.f, side * ratio[std::clamp(styles_[(int)Tool::Cross].size, 0, 2)]);
+}
+
+Shape Canvas::CrossAt(D2D1_POINT_2F p) const {
+    const float h = crossSize_ * uiScale / 2;
+    Shape s = NewShape(ShapeKind::Cross, p);
+    s.pts = { Pt(p.x - h, p.y - h), Pt(p.x + h, p.y + h) };
+    return s;
+}
+
+bool Canvas::PreviewCross() const {
+    return tool_ == Tool::Cross && hoverOn_ && drag_ == Drag::None && !OverGuide(hover_) && InBounds(hover_);
+}
+
+void Canvas::Hover(D2D1_POINT_2F p, bool inside) {
+    const bool was = PreviewCross();
+    const bool moved = p.x != hover_.x || p.y != hover_.y;
+    hover_ = p;
+    hoverOn_ = inside;
+    if (was != PreviewCross() || (was && moved)) Changed();
 }
 
 bool Canvas::InBounds(D2D1_POINT_2F p) const {
@@ -51,6 +78,8 @@ void Canvas::Clear() {
     editing_ = false;
     sel_ = -1;
     tool_ = Tool::None;
+    hoverOn_ = false;
+    wheelAfter_ = {};
 }
 
 void Canvas::Undo() {
@@ -235,6 +264,15 @@ bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
         Changed();
         return true;
     }
+    case Tool::Cross: {
+        if (!InBounds(p)) return false;
+        hover_ = p;
+        DocState before = doc.cur;
+        doc.cur.shapes.push_back(std::make_shared<const Shape>(CrossAt(p)));
+        doc.PushUndo(before);
+        Changed();
+        return true;
+    }
     default:
         break;
     }
@@ -397,7 +435,33 @@ D2D1_POINT_2F Canvas::SnapStroke(D2D1_POINT_2F p) const {
 }
 
 bool Canvas::Wheel(D2D1_POINT_2F p, float notches, bool fine) {
-    if (!OverGuide(p)) return false;
+    if (!OverGuide(p)) {
+        // Ctrl + wheel stays with the host (editor zoom).
+        if (fine || editing_ || drag_ != Drag::None) return false;
+        const float grow = std::pow(1.12f, notches);
+        if (tool_ == Tool::Cross) {   // sizes the preview, and with it every cross placed from now on
+            crossSize_ = std::clamp(crossSize_ * grow, 10.f, 1600.f);
+            Changed();
+            return true;
+        }
+        if (tool_ != Tool::None || sel_ < 0 || sel_ >= (int)doc.cur.shapes.size()) return false;
+        const Shape& s = *doc.cur.shapes[(size_t)sel_];
+        const D2D1_RECT_F b = geo::Bounds(s);
+        const float g = 2 * Tol();
+        if (s.kind != ShapeKind::Cross || p.x < b.left - g || p.x > b.right + g || p.y < b.top - g || p.y > b.bottom + g) return false;
+        const D2D1_RECT_F box = geo::Box(s);
+        const float side = std::max(box.right - box.left, box.bottom - box.top);
+        const float want = std::clamp(side * grow, 10.f * uiScale, 1600.f * uiScale);
+        if (side > 1e-3f && std::fabs(want - side) > 1e-3f) {
+            const DocState before = doc.cur;
+            const bool merge = !wheelAfter_.shapes.empty() && wheelAfter_.shapes == doc.cur.shapes;
+            doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(geo::ResizeAboutCentre(s, want));
+            if (!merge) doc.PushUndo(before);   // consecutive wheel steps share one undo entry
+            wheelAfter_ = doc.cur;
+            Changed();
+        }
+        return true;
+    }
     if (guide_ == Guide::Ruler) {
         ruler_.angle = std::fmod(ruler_.angle + notches * (fine ? 1.f : 5.f), 360.f);
     } else {
@@ -713,6 +777,12 @@ void Canvas::DrawUi(UiRes& r) {
             dc->DrawEllipse(e, r.Color(accent), std::max(1.f, uiScale) * px);
         }
     }
+    if (PreviewCross()) {   // what a click would place; the layer keeps the crossing from doubling up
+        const Shape s = CrossAt(hover_);
+        dc->PushLayer(D2D1::LayerParameters(geo::Bounds(s), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 0.6f), nullptr);
+        renderer.Draw(r, s);
+        dc->PopLayer();
+    }
     if (editing_) {
         D2D1_RECT_F b = geo::Box(draft_);
         const float g = 4.f * uiScale * px;
@@ -738,7 +808,8 @@ void AddToolButtons(Toolbar& bar, bool withCrop) {
         { Tool::Rect, Icon::Rect, L"矩形" },       { Tool::Ellipse, Icon::Ellipse, L"椭圆" },
         { Tool::Arrow, Icon::Arrow, L"箭头" },     { Tool::Line, Icon::Line, L"直线" },
         { Tool::Text, Icon::Text, L"文字" },       { Tool::Mosaic, Icon::Mosaic, L"马赛克 / 模糊" },
-        { Tool::Number, Icon::Number, L"序号" },   { Tool::Eraser, Icon::Eraser, L"橡皮" },
+        { Tool::Number, Icon::Number, L"序号" },   { Tool::Cross, Icon::Cross, L"打叉（点击放置，滚轮缩放）" },
+        { Tool::Eraser, Icon::Eraser, L"橡皮" },
     };
     for (auto& t : tools) bar.Add(barid::ToolBase + (int)t.tool, t.icon, t.tip);
     if (withCrop) bar.Add(barid::ToolBase + (int)Tool::Crop, Icon::Crop, L"裁剪");

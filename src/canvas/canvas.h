@@ -5,7 +5,7 @@
 #include "canvas/shape.h"
 #include "ui/ui.h"
 
-enum class Tool { None, Pen, Highlighter, Rect, Ellipse, Arrow, Line, Text, Mosaic, Number, Eraser, Crop, Count };
+enum class Tool { None, Pen, Highlighter, Rect, Ellipse, Arrow, Line, Text, Mosaic, Number, Eraser, Crop, Cross, Count };
 
 enum class Guide { None, Ruler, Protractor };
 
@@ -41,8 +41,12 @@ public:
     Guide guide() const { return guide_; }
     void ToggleGuide(Guide g);
     D2D1_POINT_2F guideHome{};       // where a newly shown guide appears (set by the host)
-    bool Wheel(D2D1_POINT_2F p, float notches, bool fine);   // rotate the ruler / resize the protractor
+    // Rotates the ruler / resizes the protractor under p, or resizes a cross mark: with the cross tool the
+    // preview that follows the cursor; without a tool the selected cross while p is over it.
+    bool Wheel(D2D1_POINT_2F p, float notches, bool fine);
     void StyleChanged();             // re-applies the tool style to the text being edited
+    // Plain cursor movement (no button held). `inside` is false over a toolbar or outside the window.
+    void Hover(D2D1_POINT_2F p, bool inside);
 
     // Each returns true when the canvas consumed the input.
     bool MouseDown(D2D1_POINT_2F p, bool shift);
@@ -91,7 +95,14 @@ private:
     bool OverGuide(D2D1_POINT_2F p) const;
     D2D1_POINT_2F SnapStroke(D2D1_POINT_2F p) const;
     void DrawGuide(UiRes& r);
+    float CrossStroke(float side) const;       // stroke width of a cross with this shorter side
+    Shape CrossAt(D2D1_POINT_2F p) const;      // the cross a click at p places
+    bool PreviewCross() const;                 // the cross tool shows its mark under the cursor
 
+    D2D1_POINT_2F hover_{};
+    bool hoverOn_ = false;
+    float crossSize_ = 40.f;   // side of a new cross in DIPs; follows the wheel
+    DocState wheelAfter_;      // state left by the last wheel step: consecutive steps share one undo entry
     Tool tool_ = Tool::None;
     ToolStyle styles_[(int)Tool::Count];
     Drag drag_ = Drag::None;

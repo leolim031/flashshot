@@ -597,6 +597,9 @@ void Overlay::MouseMove(int x, int y) {
         }
     }
     if (st_ == St::Selected && ocr_.active && ocr_.MouseMove(D2D1::Point2F(fx, fy))) redraw = true;
+    if (st_ == St::Selected)
+        canvas_.Hover(D2D1::Point2F(fx, fy), !barCapture_ && !modeBar_.Contains(fx, fy) && !actionBar_.Contains(fx, fy) &&
+                                                 !propsBar_.Contains(fx, fy) && !ocrBar_.Contains(fx, fy));
     const RectI bounds{ 0, 0, frame_.w, frame_.h };
     switch (st_) {
     case St::Choosing:

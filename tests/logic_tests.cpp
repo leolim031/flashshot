@@ -148,6 +148,20 @@ static void TestGeo() {
     Shape numMoved = geo::MapBox(num, geo::Box(num), D2D1::RectF(100, 100, 400, 400));
     CHECK(Near(numMoved.pts[0].x, 115) && Near(numMoved.width, 30));
 
+    // Cross mark: both diagonals hit, the gaps between them do not; the stroke follows the size.
+    const Shape cross = Mk(ShapeKind::Cross, { Pt(100, 100), Pt(140, 140) }, 6.f);
+    CHECK(geo::Hit(cross, Pt(110, 110), 1));
+    CHECK(geo::Hit(cross, Pt(110, 130), 1));     // the other diagonal
+    CHECK(!geo::Hit(cross, Pt(120, 102), 1));    // between the arms
+    D2D1_RECT_F cb = geo::Bounds(cross);
+    CHECK(Near(cb.left, 97) && Near(cb.bottom, 143));
+    Shape big = geo::ResizeAboutCentre(cross, 80);
+    CHECK(Near(big.pts[0].x, 80) && Near(big.pts[1].y, 160) && Near(big.width, 12));
+    Shape wide = geo::MapBox(cross, geo::Box(cross), D2D1::RectF(0, 0, 200, 20));   // stroke follows the shorter side
+    CHECK(Near(wide.pts[1].x, 200) && Near(wide.width, 3));
+    Shape same = geo::ResizeAboutCentre(Mk(ShapeKind::Cross, { Pt(5, 5), Pt(5, 5) }), 50);   // degenerate: unchanged
+    CHECK(Near(same.pts[1].x, 5));
+
     // Shift constraints.
     D2D1_POINT_2F c = geo::Constrain(ShapeKind::Line, Pt(0, 0), Pt(100, 8));
     CHECK(Near(c.y, 0) && c.x > 99);
