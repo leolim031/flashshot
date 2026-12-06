@@ -48,7 +48,8 @@ D2D1_RECT_F RectOf(D2D1_POINT_2F a, D2D1_POINT_2F b) {
 bool IsStroke(ShapeKind k) { return k == ShapeKind::Pen || k == ShapeKind::Highlight || k == ShapeKind::MosaicPen; }
 bool IsSegment(ShapeKind k) { return k == ShapeKind::Line || k == ShapeKind::Arrow; }
 bool IsBox(ShapeKind k) {
-    return k == ShapeKind::Rect || k == ShapeKind::Ellipse || k == ShapeKind::MosaicRect || k == ShapeKind::Image || k == ShapeKind::Text;
+    return k == ShapeKind::Rect || k == ShapeKind::Ellipse || k == ShapeKind::MosaicRect || k == ShapeKind::Image || k == ShapeKind::Text ||
+           k == ShapeKind::Cross;
 }
 
 D2D1_RECT_F Box(const Shape& s) {
@@ -68,7 +69,7 @@ D2D1_RECT_F Box(const Shape& s) {
 }
 
 static bool HasStrokeWidth(ShapeKind k) {
-    return IsStroke(k) || IsSegment(k) || k == ShapeKind::Rect || k == ShapeKind::Ellipse;
+    return IsStroke(k) || IsSegment(k) || k == ShapeKind::Rect || k == ShapeKind::Ellipse || k == ShapeKind::Cross;
 }
 
 D2D1_RECT_F Bounds(const Shape& s) {
@@ -119,6 +120,11 @@ bool Hit(const Shape& s, D2D1_POINT_2F p, float tol) {
     }
     case ShapeKind::Number:
         return Dist(p, s.pts[0]) <= reach;
+    case ShapeKind::Cross: {
+        if (s.pts.size() < 2) return false;
+        const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];
+        return DistToSegment(p, a, b) <= reach || DistToSegment(p, Pt(a.x, b.y), Pt(b.x, a.y)) <= reach;
+    }
     case ShapeKind::Text:
     case ShapeKind::MosaicRect:
     case ShapeKind::Image:
@@ -152,7 +158,20 @@ Shape MapBox(const Shape& s, const D2D1_RECT_F& from, const D2D1_RECT_F& to) {
         p.x = to.left + (p.x - from.left) * sx;
         p.y = to.top + (p.y - from.top) * sy;
     }
+    if (s.kind == ShapeKind::Cross) {
+        const float before = std::min(std::fabs(fw), std::fabs(fh));
+        const float after = std::min(std::fabs(to.right - to.left), std::fabs(to.bottom - to.top));
+        if (before > 1e-3f) r.width = std::max(1.f, s.width * after / before);
+    }
     return r;
+}
+
+Shape ResizeAboutCentre(const Shape& s, float longSide) {
+    const D2D1_RECT_F b = Box(s);
+    const float w = b.right - b.left, h = b.bottom - b.top, m = std::max(w, h);
+    if (m <= 1e-3f) return s;
+    const float f = longSide / m, cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+    return MapBox(s, b, D2D1::RectF(cx - w * f / 2, cy - h * f / 2, cx + w * f / 2, cy + h * f / 2));
 }
 
 D2D1_POINT_2F Constrain(ShapeKind k, D2D1_POINT_2F p0, D2D1_POINT_2F p1) {

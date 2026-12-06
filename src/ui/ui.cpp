@@ -134,6 +134,10 @@ void DrawIcon(UiRes& r, Icon ic, const D2D1_RECT_F& box, const D2D1_COLOR_F& col
         line(5.5f, 5.5f, 14.5f, 14.5f);
         line(14.5f, 5.5f, 5.5f, 14.5f);
         break;
+    case Icon::Cross:   // heavier than Close: this is the mark itself
+        dc->DrawLine(P(5, 5), P(15, 15), br, 2.6f * s, rs);
+        dc->DrawLine(P(15, 5), P(5, 15), br, 2.6f * s, rs);
+        break;
     case Icon::Done:
         line(4, 10.5f, 8.2f, 14.7f);
         line(8.2f, 14.7f, 16, 6);

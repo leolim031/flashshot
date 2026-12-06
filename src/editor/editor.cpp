@@ -111,8 +111,14 @@ LRESULT Editor::WndProc(UINT m, WPARAM w, LPARAM l) {
         mm->ptMinTrackSize = { (LONG)(560 * scale_), (LONG)(360 * scale_) };
         return 0;
     }
-    case WM_MOUSEMOVE:
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd_, 0 };   // re-armed on every move: it is one-shot
+        TrackMouseEvent(&tme);
         MouseMove(GET_X_LPARAM(l), GET_Y_LPARAM(l));
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        canvas_.Hover(ToDoc(cursor_.x, cursor_.y), false);   // the cross preview does not stay behind
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
@@ -510,6 +516,8 @@ void Editor::MouseMove(int x, int y) {
         }
         if (ocr_.active && ocr_.MouseMove(ToDoc(x, y))) Invalidate();
     }
+    const float fx = (float)x, fy = (float)y;
+    canvas_.Hover(ToDoc(x, y), HasDoc() && !barCapture_ && !mainBar_.Contains(fx, fy) && !propsBar_.Contains(fx, fy) && !ocrBar_.Contains(fx, fy));
 }
 
 void Editor::MouseUp(int x, int y) {

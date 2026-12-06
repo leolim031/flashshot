@@ -159,6 +159,13 @@ void ShapeRenderer::Draw(UiRes& r, const Shape& s) {
     case ShapeKind::Line:
         if (s.pts.size() >= 2) dc->DrawLine(s.pts[0], s.pts[1], r.Color(col), s.width, RoundStroke());
         break;
+    case ShapeKind::Cross:
+        if (s.pts.size() >= 2) {
+            const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];
+            dc->DrawLine(a, b, r.Color(col), s.width, RoundStroke());
+            dc->DrawLine(D2D1::Point2F(a.x, b.y), D2D1::Point2F(b.x, a.y), r.Color(col), s.width, RoundStroke());
+        }
+        break;
     case ShapeKind::Arrow:
         if (s.pts.size() >= 2) {
             const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];
