@@ -10,7 +10,8 @@ class Editor {
 public:
     void Init(HINSTANCE inst) { inst_ = inst; }
     void Show();                    // creates the window on first use
-    void ShowWithClipboard();       // opens with the clipboard image when the editor is empty
+    // Opens with the clipboard image when the editor is empty; `replace` also discards an existing document for it.
+    void ShowWithClipboard(bool replace = false);
     bool Visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
     HWND hwnd() const { return hwnd_; }
 

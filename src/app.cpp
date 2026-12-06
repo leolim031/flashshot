@@ -421,8 +421,8 @@ void App::RunCommand(const std::wstring& cmd) {
         StartDelayed(sec, m == L"rect" ? 0 : m == L"window" ? 1 : m == L"full" ? 2 : m == L"free" ? 3 : -1);
     } else if (op == L"settings") {
         ShowSettings(inst);
-    } else if (op == L"editor") {
-        editor.ShowWithClipboard();
+    } else if (op == L"editor") {   // editor [replace]: "replace" behaves like the editor hotkey
+        editor.ShowWithClipboard(rest() == L"replace");
     } else if (op == L"open") {
         editor.OpenFile(rest());
         editor.Show();
@@ -489,7 +489,7 @@ LRESULT App::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_HOTKEY:
         if (w == kHkCapture) StartCapture(NowMs());
-        else if (w == kHkEditor && !overlay.Active()) editor.ShowWithClipboard();
+        else if (w == kHkEditor && !overlay.Active()) editor.ShowWithClipboard(true);
         return 0;
     case WM_TIMER:
         if (w == kHotkeyRetryTimer) {

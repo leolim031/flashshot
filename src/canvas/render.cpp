@@ -159,6 +159,13 @@ void ShapeRenderer::Draw(UiRes& r, const Shape& s) {
     case ShapeKind::Line:
         if (s.pts.size() >= 2) dc->DrawLine(s.pts[0], s.pts[1], r.Color(col), s.width, RoundStroke());
         break;
+    case ShapeKind::Check:
+        if (s.pts.size() >= 2) {
+            const auto c = geo::CheckPoints(s);
+            dc->DrawLine(c[0], c[1], r.Color(col), s.width, RoundStroke());
+            dc->DrawLine(c[1], c[2], r.Color(col), s.width, RoundStroke());
+        }
+        break;
     case ShapeKind::Cross:
         if (s.pts.size() >= 2) {
             const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];

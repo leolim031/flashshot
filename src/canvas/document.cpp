@@ -49,7 +49,15 @@ bool IsStroke(ShapeKind k) { return k == ShapeKind::Pen || k == ShapeKind::Highl
 bool IsSegment(ShapeKind k) { return k == ShapeKind::Line || k == ShapeKind::Arrow; }
 bool IsBox(ShapeKind k) {
     return k == ShapeKind::Rect || k == ShapeKind::Ellipse || k == ShapeKind::MosaicRect || k == ShapeKind::Image || k == ShapeKind::Text ||
-           k == ShapeKind::Cross;
+           IsMark(k);
+}
+bool IsMark(ShapeKind k) { return k == ShapeKind::Cross || k == ShapeKind::Check; }
+
+std::array<D2D1_POINT_2F, 3> CheckPoints(const Shape& s) {
+    if (s.pts.size() < 2) return {};
+    const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];
+    auto at = [&](float u, float v) { return Pt(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * v); };
+    return { at(0.f, 0.52f), at(0.37f, 0.9f), at(1.f, 0.1f) };
 }
 
 D2D1_RECT_F Box(const Shape& s) {
@@ -69,7 +77,7 @@ D2D1_RECT_F Box(const Shape& s) {
 }
 
 static bool HasStrokeWidth(ShapeKind k) {
-    return IsStroke(k) || IsSegment(k) || k == ShapeKind::Rect || k == ShapeKind::Ellipse || k == ShapeKind::Cross;
+    return IsStroke(k) || IsSegment(k) || k == ShapeKind::Rect || k == ShapeKind::Ellipse || IsMark(k);
 }
 
 D2D1_RECT_F Bounds(const Shape& s) {
@@ -120,6 +128,11 @@ bool Hit(const Shape& s, D2D1_POINT_2F p, float tol) {
     }
     case ShapeKind::Number:
         return Dist(p, s.pts[0]) <= reach;
+    case ShapeKind::Check: {
+        if (s.pts.size() < 2) return false;
+        const auto c = CheckPoints(s);
+        return DistToSegment(p, c[0], c[1]) <= reach || DistToSegment(p, c[1], c[2]) <= reach;
+    }
     case ShapeKind::Cross: {
         if (s.pts.size() < 2) return false;
         const D2D1_POINT_2F a = s.pts[0], b = s.pts[1];
@@ -158,7 +171,7 @@ Shape MapBox(const Shape& s, const D2D1_RECT_F& from, const D2D1_RECT_F& to) {
         p.x = to.left + (p.x - from.left) * sx;
         p.y = to.top + (p.y - from.top) * sy;
     }
-    if (s.kind == ShapeKind::Cross) {
+    if (IsMark(s.kind)) {
         const float before = std::min(std::fabs(fw), std::fabs(fh));
         const float after = std::min(std::fabs(to.right - to.left), std::fabs(to.bottom - to.top));
         if (before > 1e-3f) r.width = std::max(1.f, s.width * after / before);

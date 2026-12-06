@@ -4,14 +4,15 @@
 
 // Annotation data model and geometry. No graphics dependencies: unit tested.
 
-enum class ShapeKind { Pen, Highlight, Rect, Ellipse, Line, Arrow, Text, Number, MosaicRect, MosaicPen, Image, Cross };
+enum class ShapeKind { Pen, Highlight, Rect, Ellipse, Line, Arrow, Text, Number, MosaicRect, MosaicPen, Image, Cross, Check };
 
 // pts by kind:
 //   Pen / Highlight / MosaicPen       polyline
 //   Rect / Ellipse / MosaicRect / Image / Line / Arrow   pts[0], pts[1] (corners or endpoints)
 //   Text                              pts[0] top-left, pts[1] bottom-right of the measured text box
 //   Number                            pts[0] centre; `width` is the diameter
-//   Cross                             pts[0], pts[1] corners; the two diagonals are drawn, `width` scales with the box
+//   Cross / Check                     pts[0], pts[1] corners; a cross draws the two diagonals, a check the tick from
+//                                     CheckPoints; `width` scales with the box
 struct Shape {
     ShapeKind kind = ShapeKind::Pen;
     std::vector<D2D1_POINT_2F> pts;
@@ -55,13 +56,15 @@ D2D1_RECT_F RectOf(D2D1_POINT_2F a, D2D1_POINT_2F b);   // normalised
 bool IsStroke(ShapeKind k);      // freehand polyline kinds
 bool IsSegment(ShapeKind k);     // Line / Arrow
 bool IsBox(ShapeKind k);         // defined by two corners
+bool IsMark(ShapeKind k);        // Cross / Check: stamps placed by a click
+std::array<D2D1_POINT_2F, 3> CheckPoints(const Shape& s);   // start, elbow and end of a check mark
 D2D1_RECT_F Box(const Shape& s);      // geometry only
 D2D1_RECT_F Bounds(const Shape& s);   // including stroke width
 bool Hit(const Shape& s, D2D1_POINT_2F p, float tol);
 int HitTop(const DocState& d, D2D1_POINT_2F p, float tol);   // topmost shape index or -1
 Shape Translate(const Shape& s, float dx, float dy);
 // Maps the shape from box `from` to box `to`. Text and numbers only move (their size is a style).
-// A cross keeps its stroke in proportion to its shorter side.
+// A cross or check keeps its stroke in proportion to its shorter side.
 Shape MapBox(const Shape& s, const D2D1_RECT_F& from, const D2D1_RECT_F& to);
 // Scales the shape about the centre of its box so that the longer side becomes `longSide`.
 Shape ResizeAboutCentre(const Shape& s, float longSide);

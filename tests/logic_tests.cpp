@@ -162,6 +162,17 @@ static void TestGeo() {
     Shape same = geo::ResizeAboutCentre(Mk(ShapeKind::Cross, { Pt(5, 5), Pt(5, 5) }), 50);   // degenerate: unchanged
     CHECK(Near(same.pts[1].x, 5));
 
+    // Check mark: short arm down to the elbow, long arm up to the top-right corner region.
+    const Shape check = Mk(ShapeKind::Check, { Pt(0, 0), Pt(100, 100) }, 8.f);
+    const auto cp = geo::CheckPoints(check);
+    CHECK(Near(cp[0].x, 0) && Near(cp[0].y, 52) && Near(cp[1].x, 37) && Near(cp[1].y, 90) && Near(cp[2].x, 100) && Near(cp[2].y, 10));
+    CHECK(geo::Hit(check, Pt(37, 90), 1));       // elbow
+    CHECK(geo::Hit(check, Pt(68, 50), 2));       // on the long arm
+    CHECK(!geo::Hit(check, Pt(20, 20), 2));      // empty corner of the box
+    CHECK(geo::IsMark(ShapeKind::Check) && geo::IsMark(ShapeKind::Cross) && !geo::IsMark(ShapeKind::Rect));
+    Shape bigCheck = geo::ResizeAboutCentre(check, 200);
+    CHECK(Near(bigCheck.pts[0].x, -50) && Near(bigCheck.pts[1].x, 150) && Near(bigCheck.width, 16));
+
     // Shift constraints.
     D2D1_POINT_2F c = geo::Constrain(ShapeKind::Line, Pt(0, 0), Pt(100, 8));
     CHECK(Near(c.y, 0) && c.x > 99);
