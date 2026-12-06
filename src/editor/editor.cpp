@@ -65,9 +65,14 @@ void Editor::Show() {
     Invalidate();
 }
 
-void Editor::ShowWithClipboard() {
+void Editor::ShowWithClipboard(bool replace) {
     if (!EnsureWindow()) return;
-    if (!HasDoc()) PasteFromClipboard();
+    if (replace) {   // a clipboard without a picture leaves the current document alone
+        Image img;
+        if (ReadClipboardImage(hwnd_, img)) NewDocument(std::make_shared<Image>(std::move(img)));
+    } else if (!HasDoc()) {
+        PasteFromClipboard();
+    }
     Show();
 }
 
