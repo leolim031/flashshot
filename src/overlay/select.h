@@ -13,3 +13,7 @@ Grip HitGrip(const RectI& sel, int x, int y, int tol);
 RectI DragGrip(const RectI& start, Grip g, int dx, int dy, const RectI& bounds);
 RectI BoundsOfPoints(const std::vector<POINT>& pts);
 bool PointInPolygon(const std::vector<POINT>& poly, double x, double y);   // even-odd rule
+// Index of the rect containing (x, y), else of the nearest one; -1 when the list is empty.
+int NearestRect(const std::vector<RectI>& rects, double x, double y);
+// Moves the w x h box at (x, y) the least distance that puts it inside `area` (left / top edge kept if too big).
+void KeepInside(float& x, float& y, float w, float h, const RectI& area);

@@ -212,6 +212,7 @@ void Overlay::Prepare(const RectI& screen, SnipMode mode, double t0, Timing* tm)
     free_.clear();
     freeGeo_ = nullptr;
     barCapture_ = nullptr;
+    barMoving_ = modePinned_ = actionPinned_ = false;
     canvasCapture_ = false;
     canvas_.Clear();
     ocr_.Close();
@@ -298,6 +299,11 @@ RectI Overlay::MonitorAt(int x, int y) const {
     return { 0, 0, frame_.w, frame_.h };
 }
 
+RectI Overlay::MonitorNear(float x, float y) const {
+    const int i = NearestRect(mons_, x, y);
+    return i >= 0 ? mons_[(size_t)i] : RectI{ 0, 0, frame_.w, frame_.h };
+}
+
 float Overlay::ScaleAt(int x, int y) const {
     POINT p{ x + frame_.x, y + frame_.y };
     HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
@@ -336,6 +342,7 @@ void Overlay::SetMode(SnipMode m) {
 
 void Overlay::EnterSelected() {
     st_ = St::Selected;
+    actionPinned_ = false;   // a new selection: the action bar goes back next to it
     canvas_.bounds = ToF(sel_);
     RefreshBars();
     Invalidate();
@@ -392,7 +399,12 @@ void Overlay::LayoutBars() {
         uiScale_ = ScaleAt((barMon_.l + barMon_.r) / 2, (barMon_.t + barMon_.b) / 2);
         modeBar_.scale = uiScale_;
         D2D1_SIZE_F sz = modeBar_.Measure();
-        modeBar_.Layout(barMon_.l + (barMon_.w() - sz.width) / 2, barMon_.t + 14 * uiScale_);
+        if (modePinned_) {
+            float x = modePin_.x, y = modePin_.y;
+            KeepInside(x, y, sz.width, sz.height, MonitorNear(x + sz.width / 2, y + sz.height / 2));
+            modeBar_.Layout(x, y);
+        } else
+            modeBar_.Layout(barMon_.l + (barMon_.w() - sz.width) / 2, barMon_.t + 14 * uiScale_);
     }
     propsBar_.visible = ocrBar_.visible = false;
     Toolbar* sub = !actionBar_.visible ? nullptr : ocr_.active ? &ocrBar_ : !propsBar_.items.empty() ? &propsBar_ : nullptr;
@@ -407,6 +419,24 @@ void Overlay::LayoutBars() {
         const D2D1_SIZE_F ps = sub ? sub->Measure() : D2D1::SizeF(0, 0);
         const float stack = sz.height + (sub ? ps.height + gap * 0.75f : 0);
         const float maxW = std::max(sz.width, ps.width);
+        if (actionPinned_) {
+            // Where the user dragged it, with the sub bar below it (above when that runs off the bottom), the
+            // whole stack kept on one monitor so no button lands in a gap between screens.
+            // The sub bar keeps the side it had when the drag started, so a grabbed sub bar never jumps away
+            // from the pointer; KeepInside keeps the stack on screen either way.
+            const RectI m = MonitorNear(actionPin_.x + sz.width / 2, actionPin_.y + sz.height / 2);
+            const bool below = actionPinBelow_;
+            float sx = actionPin_.x + sz.width - maxW, sy = below ? actionPin_.y : actionPin_.y - (stack - sz.height);
+            KeepInside(sx, sy, maxW, stack, m);
+            const float r = sx + maxW, y = below ? sy : sy + stack - sz.height;
+            actionBar_.Layout(r - sz.width, y);
+            actionBar_.tipAbove = sub ? below : y + sz.height + 40 * uiScale_ > m.b;
+            if (sub) {
+                sub->Layout(r - ps.width, below ? actionBar_.bounds.bottom + gap * 0.75f : actionBar_.bounds.top - gap * 0.75f - ps.height);
+                sub->tipAbove = !below;
+            }
+            return;
+        }
         float right = std::clamp((float)sel_.r, mon.l + gap + maxW, std::max(mon.l + gap + maxW, mon.r - gap));
         auto underModeBar = [&](float top, float bottom) {
             const D2D1_RECT_F& b = modeBar_.bounds;
@@ -451,8 +481,13 @@ void Overlay::UpdateCursor(int x, int y) {
     const float fx = (float)x, fy = (float)y;
     const D2D1_POINT_2F cp = D2D1::Point2F(fx, fy);
     const bool toolOn = canvas_.tool() != Tool::None;
-    if (modeBar_.Contains(fx, fy) || actionBar_.Contains(fx, fy) || propsBar_.Contains(fx, fy) || ocrBar_.Contains(fx, fy) || barCapture_) {
-        id = IDC_ARROW;
+    if (barMoving_) {
+        id = IDC_SIZEALL;
+    } else if (barCapture_) {
+        id = barCapture_->pressed >= 0 ? IDC_ARROW : IDC_SIZEALL;   // pressed on the panel: already a drag handle
+    } else if (Toolbar* b = propsBar_.Contains(fx, fy) ? &propsBar_ : ocrBar_.Contains(fx, fy) ? &ocrBar_
+                          : actionBar_.Contains(fx, fy) ? &actionBar_ : modeBar_.Contains(fx, fy) ? &modeBar_ : nullptr) {
+        id = b->Hit(fx, fy) >= 0 ? IDC_ARROW : IDC_SIZEALL;   // the panel between buttons is a drag handle
     } else if (st_ == St::Selected && ocr_.Hit(cp) >= 0) {
         id = IDC_HAND;
     } else if (st_ == St::Selected && (toolOn || canvas_.EditingText() || canvas_.WouldHit(cp) || canvasCapture_)) {
@@ -496,9 +531,17 @@ static Grip HitDots(const RectI& s, int x, int y, float reach) {
 void Overlay::MouseDown(int x, int y) {
     cursor_ = { x, y };
     const float fx = (float)x, fy = (float)y;
-    for (Toolbar* b : { &modeBar_, &propsBar_, &ocrBar_, &actionBar_ }) {
+    for (Toolbar* b : { &propsBar_, &ocrBar_, &actionBar_, &modeBar_ }) {   // topmost first
         if (b->OnMouseDown(fx, fy)) {
             barCapture_ = b;
+            barMoving_ = false;
+            barPress_ = { x, y };
+            const D2D1_RECT_F& o = b == &modeBar_ ? modeBar_.bounds : actionBar_.bounds;   // sub bars move with the action bar
+            barOrigin_ = D2D1::Point2F(o.left, o.top);
+            if (b != &modeBar_ && !actionPinned_) {   // first drag: keep the sub bar on the side it is on now
+                const Toolbar* sub = propsBar_.visible ? &propsBar_ : ocrBar_.visible ? &ocrBar_ : nullptr;
+                actionPinBelow_ = !sub || sub->bounds.top >= actionBar_.bounds.top;
+            }
             Invalidate();
             return;
         }
@@ -576,12 +619,38 @@ void Overlay::MouseDown(int x, int y) {
     }
 }
 
+// A bar press: below the slop it is still a click, past it the bar (group) follows the pointer.
+void Overlay::DragBar(int x, int y) {
+    const float dx = (float)(x - barPress_.x), dy = (float)(y - barPress_.y);
+    if (!barMoving_ && std::hypot(dx, dy) >= 4 * barCapture_->scale) {   // past the slop: a drag, not a click
+        barMoving_ = true;
+        for (Toolbar* b : { &modeBar_, &actionBar_, &propsBar_, &ocrBar_ }) b->OnMouseLeave();
+        SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+    }
+    if (barMoving_) {
+        const D2D1_POINT_2F p = D2D1::Point2F(barOrigin_.x + dx, barOrigin_.y + dy);
+        if (barCapture_ == &modeBar_) {
+            modePinned_ = true;
+            modePin_ = p;
+        } else {
+            actionPinned_ = true;
+            actionPin_ = p;
+        }
+        LayoutBars();
+        Invalidate();
+    }
+}
+
 void Overlay::MouseMove(int x, int y) {
     cursor_ = { x, y };
     const float fx = (float)x, fy = (float)y;
     bool redraw = false;
     if (canvasCapture_) {
         canvas_.MouseMove(D2D1::Point2F(fx, fy), GetKeyState(VK_SHIFT) < 0);
+        return;
+    }
+    if (barCapture_) {
+        DragBar(x, y);
         return;
     }
     if (st_ == St::Dragging || st_ == St::Adjusting) {   // a drag passing under a bar must not light it up
@@ -635,9 +704,12 @@ void Overlay::MouseUp(int x, int y) {
         return;
     }
     if (barCapture_) {
+        DragBar(x, y);   // the release point may be the first to pass the slop, or the final drag position
         int id = 0;
         barCapture_->OnMouseUp((float)x, (float)y, id);
+        if (barMoving_) id = 0;
         barCapture_ = nullptr;
+        barMoving_ = false;
         Invalidate();
         if (id) OnBarClick(id);
         return;
@@ -928,9 +1000,10 @@ void Overlay::DrawScene(ID2D1DeviceContext* dc) {
         ocr_.Draw(r, 1.f);
         dc->PopAxisAlignedClip();
     }
-    ocrBar_.Draw(r);
+    // Bottom to top; MouseDown and UpdateCursor hit-test in the reverse order so an overlapped button is never live.
     modeBar_.Draw(r);
     actionBar_.Draw(r);
+    ocrBar_.Draw(r);
     propsBar_.Draw(r);
     if (MagnifierOn()) DrawMagnifier(r);
 }

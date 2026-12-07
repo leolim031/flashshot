@@ -63,6 +63,7 @@ private:
     void RefreshBars();           // sync toolbar state with the canvas, then lay out
     void UpdateHover(int x, int y);
     RectI MonitorAt(int x, int y) const;
+    RectI MonitorNear(float x, float y) const;   // containing the point, else the closest one
     float ScaleAt(int x, int y) const;
     void BuildFreeGeometry();
     bool Compose(Image& out);
@@ -70,6 +71,7 @@ private:
     void OnBarClick(int id);
     void UpdateCursor(int x, int y);
     void ArmTipTimer();
+    void DragBar(int x, int y);
     bool MagnifierOn() const;     // loupe + colour readout next to the cursor while choosing a region
     void DrawMagnifier(UiRes& r);
     uint32_t PixelAt(int x, int y) const;
@@ -110,4 +112,13 @@ private:
     Canvas canvas_;               // annotations, in frame coordinates
     bool canvasCapture_ = false;  // mouse drag currently owned by the canvas
     Toolbar* barCapture_ = nullptr;
+    // A press on a bar that travels a few pixels drags the bar instead of clicking. Once moved, a bar stays
+    // where it was put: the mode bar until the overlay closes, the action bar (its sub bar follows it) until
+    // a new selection is made.
+    bool barMoving_ = false;
+    POINT barPress_{};
+    D2D1_POINT_2F barOrigin_{};   // top-left of the dragged bar when the press started
+    bool modePinned_ = false, actionPinned_ = false;
+    bool actionPinBelow_ = true;  // pinned action bar: sub bar below it (else above)
+    D2D1_POINT_2F modePin_{}, actionPin_{};   // user-chosen top-left, frame coordinates
 };

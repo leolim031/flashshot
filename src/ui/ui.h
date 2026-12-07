@@ -77,9 +77,7 @@ public:
     bool OnMouseUp(float x, float y, int& clickedId);
     bool OnMouseLeave();
     bool TipDue() const;       // hover long enough to show a tooltip
+    int Hit(float x, float y) const;   // enabled button under the point, -1 if none
     int hover = -1, pressed = -1;
     double hoverSince = 0;
-
-private:
-    int Hit(float x, float y) const;
 };
