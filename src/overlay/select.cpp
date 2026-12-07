@@ -77,3 +77,24 @@ bool PointInPolygon(const std::vector<POINT>& poly, double x, double y) {
     }
     return in;
 }
+
+int NearestRect(const std::vector<RectI>& rects, double x, double y) {
+    int best = -1;
+    double bestD = 0;
+    for (size_t i = 0; i < rects.size(); ++i) {
+        const RectI& r = rects[i];
+        const double dx = x < r.l ? r.l - x : x >= r.r ? x - r.r : 0;   // half-open, like contains()
+        const double dy = y < r.t ? r.t - y : y >= r.b ? y - r.b : 0;
+        const double d = dx * dx + dy * dy;
+        if (best < 0 || d < bestD) {
+            best = (int)i;
+            bestD = d;
+        }
+    }
+    return best;
+}
+
+void KeepInside(float& x, float& y, float w, float h, const RectI& area) {
+    x = std::max((float)area.l, std::min(x, area.r - w));
+    y = std::max((float)area.t, std::min(y, area.b - h));
+}

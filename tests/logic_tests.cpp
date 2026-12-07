@@ -269,6 +269,32 @@ static void TestOcrText() {
     CHECK(CountCjkLetters(L"v1\uff0c5 \u4e2d\u6587") == 2);   // the full-width comma is not a letter
 }
 
+static void TestKeepOnMonitor() {
+    // Left 2560x1440 beside a right 1920x1080 aligned to the top: the area under the right one is off-screen.
+    const std::vector<RectI> mons{ { 0, 0, 2560, 1440 }, { 2560, 0, 4480, 1080 } };
+    CHECK(NearestRect(mons, 100, 100) == 0);
+    CHECK(NearestRect(mons, 3000, 500) == 1);
+    CHECK(NearestRect(mons, 2600, 1300) == 0);   // dead zone, nearer the left monitor's edge
+    CHECK(NearestRect(mons, 4000, 1100) == 1);   // dead zone, just under the right monitor
+    CHECK(NearestRect({}, 0, 0) == -1);
+    const std::vector<RectI> gap{ { 0, 0, 100, 100 }, { 104, 0, 200, 100 } };   // 4 px apart
+    CHECK(NearestRect(gap, 101.75, 50) == 0);
+    CHECK(NearestRect(gap, 102.25, 50) == 1);
+    CHECK(NearestRect(gap, 99.5, 50) == 0);
+    float x = 2400, y = 1070;
+    KeepInside(x, y, 300, 60, mons[1]);
+    CHECK(x == 2560 && y == 1020);
+    x = -50, y = 1400;
+    KeepInside(x, y, 300, 60, mons[0]);
+    CHECK(x == 0 && y == 1380);
+    x = 500, y = 500;
+    KeepInside(x, y, 300, 60, mons[0]);
+    CHECK(x == 500 && y == 500);
+    x = 10, y = 10;
+    KeepInside(x, y, 3000, 60, mons[1]);   // wider than the monitor: left edge wins
+    CHECK(x == 2560);
+}
+
 int main() {
     TestGuides();
     TestOcrText();
@@ -279,6 +305,7 @@ int main() {
     TestDragGrip();
     TestPolygon();
     TestRectI();
+    TestKeepOnMonitor();
     printf("%d checks, %d failed\n", g_total, g_fail);
     return g_fail ? 1 : 0;
 }
