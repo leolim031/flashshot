@@ -82,6 +82,10 @@ static bool HasStrokeWidth(ShapeKind k) {
 
 D2D1_RECT_F Bounds(const Shape& s) {
     D2D1_RECT_F b = Box(s);
+    if (s.kind == ShapeKind::Text) {
+        const float o = TextOutlineWidth(s);
+        return D2D1::RectF(b.left - o, b.top - o, b.right + o, b.bottom + o);
+    }
     if (HasStrokeWidth(s.kind)) {
         float h = s.width / 2;
         if (s.kind == ShapeKind::Arrow) h = std::max(h, s.width * 2.2f);   // arrow head is wider than the shaft
@@ -162,8 +166,16 @@ Shape Translate(const Shape& s, float dx, float dy) {
 }
 
 Shape MapBox(const Shape& s, const D2D1_RECT_F& from, const D2D1_RECT_F& to) {
-    if (s.kind == ShapeKind::Text || s.kind == ShapeKind::Number) return Translate(s, to.left - from.left, to.top - from.top);
+    const bool box = s.kind == ShapeKind::Text && s.boxW > 0;
+    if ((s.kind == ShapeKind::Text && !box) || s.kind == ShapeKind::Number) return Translate(s, to.left - from.left, to.top - from.top);
     Shape r = s;
+    if (box) {
+        const D2D1_RECT_F n = RectOf(Pt(to.left, to.top), Pt(to.right, to.bottom));
+        r.boxW = std::max(n.right - n.left, std::max(4.f, s.fontSize));
+        r.boxH = n.bottom - n.top;
+        r.pts = { Pt(n.left, n.top), Pt(n.left + r.boxW, n.bottom) };
+        return r;
+    }
     const float fw = from.right - from.left, fh = from.bottom - from.top;
     const float sx = fw > 1e-3f ? (to.right - to.left) / fw : 1.f;
     const float sy = fh > 1e-3f ? (to.bottom - to.top) / fh : 1.f;
@@ -205,6 +217,34 @@ int NextNumber(const DocState& d) {
     for (auto& s : d.shapes)
         if (s->kind == ShapeKind::Number) n = std::max(n, s->number);
     return n + 1;
+}
+
+float TextOutlineWidth(const Shape& s) {
+    if (s.kind != ShapeKind::Text || s.outline <= 0) return 0.f;
+    return std::max(1.f, s.fontSize * s.outline);
+}
+
+static const float kFontSizes[] = { 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128, 160, 200, 256, 320, 400 };
+
+float StepFontSize(float cur, int dir) {
+    if (dir > 0) {
+        for (float v : kFontSizes)
+            if (v > cur + 0.5f) return v;
+        return kMaxFontSize;
+    }
+    if (dir < 0) {
+        for (int i = (int)std::size(kFontSizes) - 1; i >= 0; --i)
+            if (kFontSizes[i] < cur - 0.5f) return kFontSizes[i];
+        return kMinFontSize;
+    }
+    return cur;
+}
+
+float WheelFontSize(float cur, float notches) {
+    float v = std::round(cur * std::pow(1.1f, notches));
+    if (notches > 0) v = std::max(v, std::round(cur) + std::ceil(notches));
+    else if (notches < 0) v = std::min(v, std::round(cur) + std::floor(notches));
+    return std::clamp(v, kMinFontSize, kMaxFontSize);
 }
 
 }   // namespace geo

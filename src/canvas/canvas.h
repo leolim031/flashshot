@@ -36,6 +36,12 @@ public:
     static bool HasColors(Tool t);
     float SizeValue(Tool t) const;   // current size preset of a tool in document pixels
     bool mosaicBrush = false, mosaicBlur = false;
+    // Text tool: font size in DIPs, outline level (index into kOutlineLevels) and outline colour (index into kPalette).
+    float textSize = 24.f;
+    int textOutline = kDefaultOutline;
+    int outlineColor = 6;   // black
+    static const float kOutlineLevels[4];   // outline thickness as a fraction of the font size; 0 = none
+    static const int kDefaultOutline = 1;
 
     // Ruler / protractor: an on-screen aid that pen strokes snap to. Not part of the output.
     Guide guide() const { return guide_; }
@@ -45,6 +51,7 @@ public:
     // the preview that follows the cursor; without a tool the selected mark while p is over it.
     bool Wheel(D2D1_POINT_2F p, float notches, bool fine);
     void StyleChanged();             // re-applies the tool style to the text being edited
+    void StepTextSize(int dir);      // property bar -/+: next font size preset, applied to the text being edited
     // Plain cursor movement (no button held). `inside` is false over a toolbar or outside the window.
     void Hover(D2D1_POINT_2F p, bool inside);
 
@@ -73,7 +80,7 @@ public:
     void DrawUi(UiRes& r);   // selection frame, handles, text caret
 
 private:
-    enum class Drag { None, Create, Move, Resize, Erase, Guide };
+    enum class Drag { None, Create, Move, Resize, Erase, Guide, TextBox };
     struct Handle {
         D2D1_POINT_2F pos;
         int id;
@@ -86,8 +93,11 @@ private:
     std::vector<Handle> Handles(const Shape& s) const;
     int HitHandle(D2D1_POINT_2F p) const;
     void EraseAt(D2D1_POINT_2F p);
-    void BeginText(D2D1_POINT_2F p, int existing);
-    void MeasureDraft();
+    void BeginText(D2D1_POINT_2F p, int existing, const D2D1_RECT_F* box = nullptr);
+    void MeasureDraft() { FitText(draft_); }
+    static void FitText(Shape& s);   // pts[1] from the laid-out text (and the box size of a text box)
+    void ApplyTextStyle(Shape& s) const;
+    void AdoptTextStyle(const Shape& s);   // tool style follows a text picked up for editing
     void PlaceIme();
     D2D1_POINT_2F CaretPos(float& height) const;
     void InsertText(const std::wstring& s);
@@ -113,6 +123,7 @@ private:
     DocState before_;
     Shape orig_;
     D2D1_POINT_2F start_{};
+    D2D1_POINT_2F boxEnd_{};   // far corner of a text box being dragged out
     bool moved_ = false;
     int handle_ = -1;
     int sel_ = -1;
@@ -129,7 +140,10 @@ private:
 
 // Toolbar plumbing shared by both hosts.
 namespace barid {
-enum : int { ToolBase = 100, Undo = 200, Redo = 201, SizeBase = 300, ColorBase = 310, MosaicBrush = 330, MosaicBlur = 331, Ruler = 340, Protractor = 341 };
+enum : int {
+    ToolBase = 100, Undo = 200, Redo = 201, SizeBase = 300, ColorBase = 310, MosaicBrush = 330, MosaicBlur = 331, Ruler = 340, Protractor = 341,
+    FontSmaller = 350, FontSize = 351, FontLarger = 352, OutlineBase = 360, OutlineColorBase = 370
+};
 }
 void AddToolButtons(Toolbar& bar, bool withCrop);
 void SyncBars(Toolbar& main, Toolbar& props, Canvas& c);   // toggles, enabled state, contents of the property bar

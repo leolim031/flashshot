@@ -182,6 +182,53 @@ static void TestGeo() {
     CHECK(Near(c.x, 60) && Near(c.y, -40));
 }
 
+static void TestTextStyle() {
+    // Font size presets and wheel steps.
+    CHECK(geo::StepFontSize(24, 1) == 28);
+    CHECK(geo::StepFontSize(24, -1) == 20);
+    CHECK(geo::StepFontSize(25, -1) == 24);   // off-preset sizes snap to the neighbouring preset
+    CHECK(geo::StepFontSize(25, 1) == 28);
+    CHECK(geo::StepFontSize(8, -1) == geo::kMinFontSize);
+    CHECK(geo::StepFontSize(geo::kMaxFontSize, 1) == geo::kMaxFontSize);
+    CHECK(geo::WheelFontSize(10, 1) == 11);    // at least one per notch
+    CHECK(geo::WheelFontSize(100, 1) == 110);
+    CHECK(geo::WheelFontSize(100, -1) == 91);
+    CHECK(geo::WheelFontSize(7, -5) == geo::kMinFontSize);
+    CHECK(geo::WheelFontSize(390, 3) == geo::kMaxFontSize);
+
+    // The outline is a fraction of the font size, so it grows with the text, with a 1 px floor.
+    Shape t;
+    t.kind = ShapeKind::Text;
+    t.text = L"hi";
+    t.fontSize = 40;
+    t.pts = { geo::Pt(10, 10), geo::Pt(60, 60) };
+    CHECK(geo::TextOutlineWidth(t) == 0);
+    CHECK((geo::Bounds(t).left == 10 && geo::Bounds(t).bottom == 60));
+    t.outline = 0.1f;
+    CHECK(std::fabs(geo::TextOutlineWidth(t) - 4.f) < 1e-4f);
+    CHECK(std::fabs(geo::Bounds(t).left - 6.f) < 1e-4f && std::fabs(geo::Bounds(t).bottom - 64.f) < 1e-4f);
+    t.fontSize = 80;
+    CHECK(std::fabs(geo::TextOutlineWidth(t) - 8.f) < 1e-4f);
+    t.fontSize = 5;
+    CHECK(geo::TextOutlineWidth(t) == 1.f);
+
+    // Auto-width text only moves on a box resize; a text box takes the new box (normalised, at least one em wide).
+    t.fontSize = 20;
+    Shape moved = geo::MapBox(t, geo::Box(t), D2D1::RectF(100, 100, 300, 300));
+    CHECK((moved.pts[0].x == 100 && moved.pts[1].x == 150 && moved.boxW == 0));
+    Shape box = t;
+    box.boxW = 50;
+    box.boxH = 50;
+    Shape wide = geo::MapBox(box, geo::Box(box), D2D1::RectF(10, 10, 210, 40));
+    CHECK((wide.boxW == 200 && wide.boxH == 30 && wide.pts[0].x == 10 && wide.pts[1].x == 210 && wide.pts[1].y == 40));
+    Shape flipped = geo::MapBox(box, geo::Box(box), D2D1::RectF(60, 60, 0, 0));
+    CHECK((flipped.pts[0].x == 0 && flipped.pts[0].y == 0 && flipped.boxW == 60));
+    Shape narrow = geo::MapBox(box, geo::Box(box), D2D1::RectF(10, 10, 12, 80));
+    CHECK(narrow.boxW == 20);
+    Shape shifted = geo::Translate(wide, 5, 5);
+    CHECK((shifted.boxW == 200 && shifted.pts[0].x == 15));
+}
+
 static void TestDocument() {
     Document d;
     auto add = [&](int n) {
@@ -300,6 +347,7 @@ int main() {
     TestOcrText();
     TestGeo();
     TestDocument();
+    TestTextStyle();
     TestRectFromPoints();
     TestHitGrip();
     TestDragGrip();

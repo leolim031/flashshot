@@ -254,8 +254,8 @@ void DrawIcon(UiRes& r, Icon ic, const D2D1_RECT_F& box, const D2D1_COLOR_F& col
 namespace {
 const float kBtn = 34.f, kPad = 4.f, kGap = 2.f, kSep = 9.f, kIconSz = 20.f, kChip = 28.f;
 float ItemWidth(const TbItem& i) {
-    if (!i.label.empty()) return std::ceil(MeasureText(i.label, 12.5f).width) + 24.f;
-    return i.separator ? kSep : (i.swatch || i.dot > 0) ? kChip : kBtn;
+    if (!i.label.empty()) return std::max(i.minWidth, std::ceil(MeasureText(i.label, 12.5f).width) + 24.f);
+    return i.separator ? kSep : (i.swatch || i.dot > 0 || i.ring != 0) ? kChip : kBtn;
 }
 }
 
@@ -348,9 +348,30 @@ void Toolbar::Draw(UiRes& r) const {
         if (it.swatch) {
             const D2D1_POINT_2F c = D2D1::Point2F((it.rc.left + it.rc.right) / 2, (it.rc.top + it.rc.bottom) / 2);
             if ((int)i == hover && !it.toggled) r.dc->FillRoundedRectangle(rr, r.Color(Rgb(0xFFFFFF, 0.11f)));
-            r.dc->FillEllipse(D2D1::Ellipse(c, 8.f * s, 8.f * s), r.Color(Rgb(it.rgb)));
-            r.dc->DrawEllipse(D2D1::Ellipse(c, 8.f * s, 8.f * s), r.Color(Rgb(0xFFFFFF, 0.35f)), 1.f);
+            if (it.hollow) {
+                r.dc->DrawEllipse(D2D1::Ellipse(c, 6.5f * s, 6.5f * s), r.Color(Rgb(it.rgb)), 3.f * s);
+                r.dc->DrawEllipse(D2D1::Ellipse(c, 8.f * s, 8.f * s), r.Color(Rgb(0xFFFFFF, 0.35f)), 1.f);
+                r.dc->DrawEllipse(D2D1::Ellipse(c, 5.f * s, 5.f * s), r.Color(Rgb(0xFFFFFF, 0.35f)), 1.f);
+            } else {
+                r.dc->FillEllipse(D2D1::Ellipse(c, 8.f * s, 8.f * s), r.Color(Rgb(it.rgb)));
+                r.dc->DrawEllipse(D2D1::Ellipse(c, 8.f * s, 8.f * s), r.Color(Rgb(0xFFFFFF, 0.35f)), 1.f);
+            }
             if (it.toggled) r.dc->DrawEllipse(D2D1::Ellipse(c, 11.5f * s, 11.5f * s), r.Color(Rgb(0xFFFFFF, 0.95f)), 1.6f * s);
+            continue;
+        }
+        if (it.ring != 0) {
+            const D2D1_POINT_2F c = D2D1::Point2F((it.rc.left + it.rc.right) / 2, (it.rc.top + it.rc.bottom) / 2);
+            if (it.toggled) r.dc->FillRoundedRectangle(rr, r.Color(Rgb(kAccent)));
+            else if ((int)i == hover) r.dc->FillRoundedRectangle(rr, r.Color(Rgb(0xFFFFFF, 0.11f)));
+            const D2D1_COLOR_F ink = Rgb(0xFFFFFF, 0.94f);
+            if (it.ring < 0) {   // none: a thin circle with a slash
+                const float rad = 7.f * s, d = rad * 0.7071f;
+                r.dc->DrawEllipse(D2D1::Ellipse(c, rad, rad), r.Color(ink), 1.2f * s);
+                r.dc->DrawLine(D2D1::Point2F(c.x - d, c.y + d), D2D1::Point2F(c.x + d, c.y - d), r.Color(ink), 1.2f * s);
+            } else {
+                const float rad = 8.f * s - it.ring * s / 2;
+                r.dc->DrawEllipse(D2D1::Ellipse(c, rad, rad), r.Color(ink), it.ring * s);
+            }
             continue;
         }
         if (it.dot > 0) {

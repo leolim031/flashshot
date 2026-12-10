@@ -39,5 +39,6 @@ private:
 };
 
 extern const wchar_t* const kAnnotFont;
-com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSize);
+// wrapWidth > 0: lines wrap at that width (text boxes); otherwise one line per paragraph.
+com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSize, float wrapWidth = 0.f);
 com_ptr<ID2D1PathGeometry> StrokeGeometry(const std::vector<D2D1_POINT_2F>& pts);

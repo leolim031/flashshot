@@ -9,7 +9,8 @@ enum class ShapeKind { Pen, Highlight, Rect, Ellipse, Line, Arrow, Text, Number,
 // pts by kind:
 //   Pen / Highlight / MosaicPen       polyline
 //   Rect / Ellipse / MosaicRect / Image / Line / Arrow   pts[0], pts[1] (corners or endpoints)
-//   Text                              pts[0] top-left, pts[1] bottom-right of the measured text box
+//   Text                              pts[0] top-left, pts[1] bottom-right of the measured text box. boxW > 0: a text box
+//                                     dragged out by the user; lines wrap at boxW and the box is at least boxH tall
 //   Number                            pts[0] centre; `width` is the diameter
 //   Cross / Check                     pts[0], pts[1] corners; a cross draws the two diagonals, a check the tick from
 //                                     CheckPoints; `width` scales with the box
@@ -20,6 +21,9 @@ struct Shape {
     float width = 3.f;
     std::wstring text;
     float fontSize = 20.f;
+    float outline = 0.f;        // text outline thickness as a fraction of fontSize (0 = none)
+    uint32_t outlineRgb = 0x000000;
+    float boxW = 0.f, boxH = 0.f;   // text box size; boxW == 0: one line per paragraph, as wide as the text
     int number = 0;
     bool blur = false;     // mosaic shapes: Gaussian blur instead of blocks
     float block = 12.f;    // mosaic cell size / blur strength
@@ -63,7 +67,8 @@ D2D1_RECT_F Bounds(const Shape& s);   // including stroke width
 bool Hit(const Shape& s, D2D1_POINT_2F p, float tol);
 int HitTop(const DocState& d, D2D1_POINT_2F p, float tol);   // topmost shape index or -1
 Shape Translate(const Shape& s, float dx, float dy);
-// Maps the shape from box `from` to box `to`. Text and numbers only move (their size is a style).
+// Maps the shape from box `from` to box `to`. Numbers and auto-width text only move (their size is a style); a text box
+// takes the new box as its size (the caller refits its height to the wrapped text).
 // A cross or check keeps its stroke in proportion to its shorter side.
 Shape MapBox(const Shape& s, const D2D1_RECT_F& from, const D2D1_RECT_F& to);
 // Scales the shape about the centre of its box so that the longer side becomes `longSide`.
@@ -71,4 +76,10 @@ Shape ResizeAboutCentre(const Shape& s, float longSide);
 // Shift-constraint for the second point: 45-degree steps for segments, squares for boxes.
 D2D1_POINT_2F Constrain(ShapeKind k, D2D1_POINT_2F p0, D2D1_POINT_2F p1);
 int NextNumber(const DocState& d);
+float TextOutlineWidth(const Shape& s);   // visible outline thickness of a text shape (0 = none)
+// Font size after one step of the property bar's -/+ buttons (dir < 0 / > 0): the neighbouring preset.
+float StepFontSize(float cur, int dir);
+// Font size after `notches` wheel steps: about 10 % per notch, at least 1 per notch, whole numbers.
+float WheelFontSize(float cur, float notches);
+const float kMinFontSize = 6.f, kMaxFontSize = 400.f;
 }
