@@ -7,8 +7,8 @@ namespace {
 const wchar_t* kClass = L"FS_Settings";
 const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunName = L"Flashshot";
-enum : int { kIdHkCapture = 10, kIdHkEditor = 11, kIdAutoSave = 12, kIdDir = 13, kIdBrowse = 14, kIdFormat = 15, kIdAutostart = 16 };
-const int kClientW = 460, kClientH = 304;   // DIPs
+enum : int { kIdHkCapture = 10, kIdHkEditor = 11, kIdAutoSave = 12, kIdDir = 13, kIdBrowse = 14, kIdFormat = 15, kIdAutostart = 16, kIdLang = 17 };
+const int kClientW = 460, kClientH = 342;   // DIPs
 
 struct Placed {
     HWND h;
@@ -17,7 +17,7 @@ struct Placed {
 
 struct State {
     HWND hwnd = nullptr;
-    HWND hkCap = nullptr, hkEd = nullptr, chkSave = nullptr, edDir = nullptr, cbFmt = nullptr, chkAuto = nullptr;
+    HWND hkCap = nullptr, hkEd = nullptr, chkSave = nullptr, edDir = nullptr, cbFmt = nullptr, chkAuto = nullptr, cbLang = nullptr;
     Hotkey cap, ed;
     std::wstring dir;
     bool dirChanged = false;
@@ -41,8 +41,8 @@ UINT CurrentMods() {
 }
 
 void RefreshHotkeyText() {
-    if (g.hkCap) SetWindowTextW(g.hkCap, g.capturing == kIdHkCapture ? L"请按下快捷键…" : HotkeyName(g.cap).c_str());
-    if (g.hkEd) SetWindowTextW(g.hkEd, g.capturing == kIdHkEditor ? L"请按下快捷键…" : HotkeyName(g.ed).c_str());
+    if (g.hkCap) SetWindowTextW(g.hkCap, g.capturing == kIdHkCapture ? T(S::SetPressKey) : HotkeyName(g.cap).c_str());
+    if (g.hkEd) SetWindowTextW(g.hkEd, g.capturing == kIdHkEditor ? T(S::SetPressKey) : HotkeyName(g.ed).c_str());
 }
 
 void EndCapture() {
@@ -152,8 +152,7 @@ void Commit() {
         c.hkCapture = oldCap;
         c.hkEditor = oldEd;
         app.RegisterHotkeys();
-        MessageBoxW(g.hwnd, (L"快捷键 " + HotkeyName(bad) + L" 无法注册（已被占用，或两个快捷键相同）。请换一个。").c_str(), L"Flashshot",
-                    MB_OK | MB_ICONWARNING);
+        MessageBoxW(g.hwnd, Format(T(S::SetHotkeyFailed), HotkeyName(bad).c_str()).c_str(), L"Flashshot", MB_OK | MB_ICONWARNING);
         return;
     }
     c.autoSave = SendMessageW(g.chkSave, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -162,7 +161,9 @@ void Commit() {
     c.Save();
     const bool autostart = SendMessageW(g.chkAuto, BM_GETCHECK, 0, 0) == BST_CHECKED;
     if (autostart != AutostartEnabled()) SetAutostart(autostart);
+    const Lang lang = SendMessageW(g.cbLang, CB_GETCURSEL, 0, 0) == (LRESULT)Lang::En ? Lang::En : Lang::Zh;
     DestroyWindow(g.hwnd);
+    if (lang != i18n::Current()) app.SetLanguage(lang, true);   // stored only when the user actually changed it
 }
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -208,7 +209,7 @@ bool HotkeyAllowed(const Hotkey& hk) {
 }
 
 std::wstring HotkeyName(const Hotkey& hk) {
-    if (!hk.vk) return L"（无）";
+    if (!hk.vk) return T(S::HotkeyNone);
     std::wstring s;
     if (hk.mods & MOD_CONTROL) s += L"Ctrl+";
     if (hk.mods & MOD_SHIFT) s += L"Shift+";
@@ -248,6 +249,33 @@ bool SetAutostart(bool on) {
 
 HWND SettingsWindow() { return g.hwnd; }
 
+namespace {
+HRESULT CALLBACK PickerProc(HWND h, UINT n, WPARAM, LPARAM, LONG_PTR) {
+    if (n == TDN_CREATED) SetForegroundWindow(h);   // shown before the tray icon exists: nothing else brings it forward
+    return S_OK;
+}
+}
+
+Lang PickLanguage(HINSTANCE inst) {
+    enum : int { kZh = 100, kEn = 101 };
+    const Lang def = i18n::SystemDefault();
+    const TASKDIALOG_BUTTON buttons[] = { { kZh, i18n::LangName(Lang::Zh) }, { kEn, i18n::LangName(Lang::En) } };
+    TASKDIALOGCONFIG tc{ sizeof tc };
+    tc.hInstance = inst;
+    tc.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    tc.pszWindowTitle = L"Flashshot";
+    tc.pszMainIcon = MAKEINTRESOURCEW(1);
+    tc.pszMainInstruction = L"选择界面语言 / Choose your language";
+    tc.pszContent = L"之后可以在设置里更改。\nYou can change this later in Settings.";
+    tc.pButtons = buttons;
+    tc.cButtons = (UINT)std::size(buttons);
+    tc.nDefaultButton = def == Lang::En ? kEn : kZh;
+    tc.pfCallback = PickerProc;
+    int pressed = 0;
+    if (FAILED(TaskDialogIndirect(&tc, &pressed, nullptr, nullptr))) return def;
+    return pressed == kEn ? Lang::En : pressed == kZh ? Lang::Zh : def;
+}
+
 void ShowSettings(HINSTANCE inst) {
     if (g.hwnd) {
         SetForegroundWindow(g.hwnd);
@@ -275,7 +303,7 @@ void ShowSettings(HINSTANCE inst) {
     AdjustWindowRectExForDpi(&wr, style, FALSE, ex, dpi);
     const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     const RECT& wa = mi.rcWork;
-    g.hwnd = CreateWindowExW(ex, kClass, L"Flashshot 设置", style, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
+    g.hwnd = CreateWindowExW(ex, kClass, T(S::SettingsTitle), style, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
                              ww, wh, nullptr, nullptr, inst, nullptr);
     if (!g.hwnd) return;
 
@@ -285,24 +313,28 @@ void ShowSettings(HINSTANCE inst) {
     g.dir = c.saveDir.empty() ? ScreenshotDir(L"") : c.saveDir;
     g.dirChanged = false;
 
-    Add(L"STATIC", L"截图快捷键", SS_LEFT | SS_CENTERIMAGE, -1, 20, 20, 130, 28);
-    g.hkCap = Add(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, kIdHkCapture, 160, 20, 190, 28);
-    Add(L"STATIC", L"编辑器快捷键", SS_LEFT | SS_CENTERIMAGE, -1, 20, 58, 130, 28);
-    g.hkEd = Add(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, kIdHkEditor, 160, 58, 190, 28);
-    g.chkSave = Add(L"BUTTON", L"截图后自动保存到文件夹", BS_AUTOCHECKBOX | WS_TABSTOP, kIdAutoSave, 20, 104, 300, 24);
-    g.edDir = Add(L"EDIT", g.dir.c_str(), ES_AUTOHSCROLL | ES_READONLY, kIdDir, 20, 134, 330, 26, WS_EX_CLIENTEDGE);
-    Add(L"BUTTON", L"浏览…", BS_PUSHBUTTON | WS_TABSTOP, kIdBrowse, 358, 133, 82, 28);
-    Add(L"STATIC", L"保存格式", SS_LEFT | SS_CENTERIMAGE, -1, 20, 176, 130, 28);
-    g.cbFmt = Add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, kIdFormat, 160, 176, 120, 200);
-    g.chkAuto = Add(L"BUTTON", L"开机时自动启动", BS_AUTOCHECKBOX | WS_TABSTOP, kIdAutostart, 20, 216, 300, 24);
-    Add(L"BUTTON", L"确定", BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK, 262, 258, 84, 30);
-    Add(L"BUTTON", L"取消", BS_PUSHBUTTON | WS_TABSTOP, IDCANCEL, 356, 258, 84, 30);
+    Add(L"STATIC", T(S::SetLanguage), SS_LEFT | SS_CENTERIMAGE, -1, 20, 20, 130, 28);
+    g.cbLang = Add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, kIdLang, 160, 20, 150, 200);
+    Add(L"STATIC", T(S::SetHkCapture), SS_LEFT | SS_CENTERIMAGE, -1, 20, 58, 130, 28);
+    g.hkCap = Add(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, kIdHkCapture, 160, 58, 190, 28);
+    Add(L"STATIC", T(S::SetHkEditor), SS_LEFT | SS_CENTERIMAGE, -1, 20, 96, 130, 28);
+    g.hkEd = Add(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, kIdHkEditor, 160, 96, 190, 28);
+    g.chkSave = Add(L"BUTTON", T(S::SetAutoSave), BS_AUTOCHECKBOX | WS_TABSTOP, kIdAutoSave, 20, 142, 330, 24);
+    g.edDir = Add(L"EDIT", g.dir.c_str(), ES_AUTOHSCROLL | ES_READONLY, kIdDir, 20, 172, 330, 26, WS_EX_CLIENTEDGE);
+    Add(L"BUTTON", T(S::SetBrowse), BS_PUSHBUTTON | WS_TABSTOP, kIdBrowse, 358, 171, 82, 28);
+    Add(L"STATIC", T(S::SetFormat), SS_LEFT | SS_CENTERIMAGE, -1, 20, 214, 130, 28);
+    g.cbFmt = Add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, kIdFormat, 160, 214, 120, 200);
+    g.chkAuto = Add(L"BUTTON", T(S::SetAutostart), BS_AUTOCHECKBOX | WS_TABSTOP, kIdAutostart, 20, 254, 330, 24);
+    Add(L"BUTTON", T(S::SetOk), BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK, 262, 296, 84, 30);
+    Add(L"BUTTON", T(S::SetCancel), BS_PUSHBUTTON | WS_TABSTOP, IDCANCEL, 356, 296, 84, 30);
 
     SetWindowSubclass(g.hkCap, HotkeyBoxProc, kIdHkCapture, 0);
     SetWindowSubclass(g.hkEd, HotkeyBoxProc, kIdHkEditor, 0);
     SendMessageW(g.cbFmt, CB_ADDSTRING, 0, (LPARAM)L"PNG");
     SendMessageW(g.cbFmt, CB_ADDSTRING, 0, (LPARAM)L"JPG");
     SendMessageW(g.cbFmt, CB_SETCURSEL, (WPARAM)(c.format == 1 ? 1 : 0), 0);
+    for (Lang l : { Lang::Zh, Lang::En }) SendMessageW(g.cbLang, CB_ADDSTRING, 0, (LPARAM)i18n::LangName(l));   // index == Lang
+    SendMessageW(g.cbLang, CB_SETCURSEL, (WPARAM)i18n::Current(), 0);
     SendMessageW(g.chkSave, BM_SETCHECK, c.autoSave ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g.chkAuto, BM_SETCHECK, AutostartEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
     RefreshHotkeyText();

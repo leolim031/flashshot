@@ -2,7 +2,7 @@
 
 ## 单测
 
-`.\build.ps1 -Test` 编译并运行 `tests/logic_tests.cpp`。覆盖：选区手柄与拖拽、任意形状命中、图形几何与命中、文字字号步进与描边比例、文本框缩放、撤销栈、尺子 / 量角器吸附、OCR 文本整理。参与编译的源文件列在 `tests/sources.txt`。
+`.\build.ps1 -Test` 编译并运行 `tests/logic_tests.cpp`。覆盖：选区手柄与拖拽、任意形状命中、图形几何与命中、文字字号步进与描边比例、文本框缩放、中英字符串齐全且格式占位符一致、撤销栈、尺子 / 量角器吸附、OCR 文本整理。参与编译的源文件列在 `tests/sources.txt`。
 
 ## IPC 驱动
 
@@ -27,6 +27,8 @@ build\flashshot.exe --cmd "sticky 1"
 | `dump <png>` | 把当前画面渲染成 PNG（遮罩优先，否则编辑窗口） |
 | `editor [replace]` / `open <文件>` / `paste` / `copy` / `saveto <文件>` / `close` | 编辑窗口；`editor replace` 等同按编辑器热键（用剪贴板图片替换现有内容） |
 | `settings` | 打开设置窗口 |
+| `lang zh\|en` | 临时切换界面语言（不写入 `config.ini`） |
+| `langpick` | 弹出首次启动的语言选择框，结果只用于本次运行；它是模态的，发送方要放到后台，再关掉窗口（类名 `#32770`、标题 `Flashshot`） |
 | `backend gdi\|dxgi\|auto` | 临时切换抓屏后端 |
 | `cmpbackends <txt>` | 两个后端逐像素比对 |
 | `bench <次数> <txt>` | 各阶段耗时统计 |
@@ -56,6 +58,10 @@ build\flashshot.exe --cmd "sticky 1"
 | 360–363 | 文字描边：无、细、中、粗 |
 | 370–377 | 文字描边颜色（八色，仅描边开启时显示） |
 | 340 / 341 | 尺子、量角器 |
+
+## 保护真实配置
+
+在设置窗口点确定、换语言、开关取色都会写 `%APPDATA%\Flashshot\config.ini`（UTF-16，用 PowerShell 读）。测之前把它复制到 `work/`，测完原样拷回并核对没有多出 `lang`，否则等于替用户做了首次语言选择。设置窗口和语言选择框不在 `dump` 里，用 `PrintWindow` 截真实窗口。
 
 ## 只能人工验证的部分
 

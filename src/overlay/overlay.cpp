@@ -1,6 +1,7 @@
 #include "common.h"
 #include "overlay/overlay.h"
 #include "app.h"
+#include "i18n.h"
 
 using namespace ui;
 
@@ -8,6 +9,23 @@ namespace {
 const wchar_t* kClass = L"FS_Overlay";
 enum : int { kIdModeBase = 1, kIdClose = 10, kIdDelay = 11, kIdPicker = 12, kIdSave = 20, kIdCopy = 21, kIdCancel = 22, kIdOcr = 23, kIdOcrCopyAll = 24 };
 enum : UINT_PTR { kTipTimer = 1 };
+
+const wchar_t* OwnTip(int id) {
+    switch (id) {
+    case kIdModeBase + 0: return T(S::ModeRect);
+    case kIdModeBase + 1: return T(S::ModeWindow);
+    case kIdModeBase + 2: return T(S::ModeFull);
+    case kIdModeBase + 3: return T(S::ModeFree);
+    case kIdDelay: return T(S::Delay);
+    case kIdPicker: return T(S::Picker);
+    case kIdClose:
+    case kIdCancel: return T(S::CancelEsc);
+    case kIdOcr: return T(S::Ocr);
+    case kIdSave: return T(S::SaveCtrlS);
+    case kIdCopy: return T(S::CopyEnter);
+    default: return nullptr;
+    }
+}
 }
 static Grip HitDots(const RectI& s, int x, int y, float reach);
 
@@ -24,22 +42,22 @@ bool Overlay::Create(HINSTANCE inst) {
     BOOL on = TRUE;
     DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &on, sizeof on);
 
-    modeBar_.Add(kIdModeBase + 0, Icon::ModeRect, L"矩形");
-    modeBar_.Add(kIdModeBase + 1, Icon::ModeWindow, L"窗口");
-    modeBar_.Add(kIdModeBase + 2, Icon::ModeFull, L"全屏");
-    modeBar_.Add(kIdModeBase + 3, Icon::ModeFree, L"任意形状");
+    modeBar_.Add(kIdModeBase + 0, Icon::ModeRect, OwnTip(kIdModeBase + 0));
+    modeBar_.Add(kIdModeBase + 1, Icon::ModeWindow, OwnTip(kIdModeBase + 1));
+    modeBar_.Add(kIdModeBase + 2, Icon::ModeFull, OwnTip(kIdModeBase + 2));
+    modeBar_.Add(kIdModeBase + 3, Icon::ModeFree, OwnTip(kIdModeBase + 3));
     modeBar_.AddSeparator();
-    modeBar_.Add(kIdDelay, Icon::Timer, L"延时截图");
-    modeBar_.Add(kIdPicker, Icon::Picker, L"放大镜取色");
+    modeBar_.Add(kIdDelay, Icon::Timer, OwnTip(kIdDelay));
+    modeBar_.Add(kIdPicker, Icon::Picker, OwnTip(kIdPicker));
     modeBar_.AddSeparator();
-    modeBar_.Add(kIdClose, Icon::Close, L"取消 (Esc)");
+    modeBar_.Add(kIdClose, Icon::Close, OwnTip(kIdClose));
 
     AddToolButtons(actionBar_, false);
     actionBar_.AddSeparator();
-    actionBar_.Add(kIdOcr, Icon::Ocr, L"提取文字");
-    actionBar_.Add(kIdSave, Icon::Save, L"保存 (Ctrl+S)");
-    actionBar_.Add(kIdCancel, Icon::Close, L"取消 (Esc)");
-    actionBar_.Add(kIdCopy, Icon::Done, L"复制 (Enter)");
+    actionBar_.Add(kIdOcr, Icon::Ocr, OwnTip(kIdOcr));
+    actionBar_.Add(kIdSave, Icon::Save, OwnTip(kIdSave));
+    actionBar_.Add(kIdCancel, Icon::Close, OwnTip(kIdCancel));
+    actionBar_.Add(kIdCopy, Icon::Done, OwnTip(kIdCopy));
     canvas_.hwnd = hwnd_;
     canvas_.onChange = [this] {
         if (ocr_.active && (canvas_.tool() != Tool::None || !ocr_.Matches(canvas_.doc.cur))) ocr_.Close();
@@ -47,6 +65,12 @@ bool Overlay::Create(HINSTANCE inst) {
         Invalidate();
     };
     return target_.Create(hwnd_, 16, 16, true);
+}
+
+void Overlay::Retitle() {
+    RetitleBar(modeBar_, OwnTip);
+    RetitleBar(actionBar_, OwnTip);
+    if (active_) RefreshBars();
 }
 
 LRESULT CALLBACK Overlay::WndProcS(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -1079,14 +1103,14 @@ void Overlay::DrawMagnifier(UiRes& r) {
     ty += line;
     DrawLabel(r, Format(L"%d, %d", cx + frame_.x, cy + frame_.y), D2D1::RectF(dst.left, ty, dst.right, ty + line), 12 * s, Rgb(0xFFFFFF, 0.8f), -1);
     ty += line;
-    DrawLabel(r, L"C 复制颜色 · Shift 切换格式", D2D1::RectF(dst.left, ty, dst.right, ty + line), 10.5f * s, Rgb(0xFFFFFF, 0.55f), -1);
+    DrawLabel(r, T(S::PickerHint), D2D1::RectF(dst.left, ty, dst.right, ty + line), 10.5f * s, Rgb(0xFFFFFF, 0.55f), -1);
 }
 
 void Overlay::ShowDelayMenu() {
     const TbItem* it = modeBar_.Find(kIdDelay);
     if (!it) return;
     HMENU menu = CreatePopupMenu();
-    for (int sec : { 3, 5, 10 }) AppendMenuW(menu, MF_STRING, (UINT_PTR)sec, Format(L"%d 秒后截图", sec).c_str());
+    for (int sec : { 3, 5, 10 }) AppendMenuW(menu, MF_STRING, (UINT_PTR)sec, Format(T(S::DelayIn), sec).c_str());
     const UINT sec = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, (int)it->rc.left + frame_.x, (int)it->rc.bottom + frame_.y + 4, 0, hwnd_, nullptr);
     DestroyMenu(menu);
     if (!sec || !active_) return;

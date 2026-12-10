@@ -146,5 +146,8 @@ enum : int {
 };
 }
 void AddToolButtons(Toolbar& bar, bool withCrop);
+const wchar_t* ToolButtonTip(int id);   // tooltip of a button AddToolButtons adds, in the current language; nullptr otherwise
+// Re-reads every tooltip of a bar after a language change: shared tool buttons here, the host's own ids from `own`.
+void RetitleBar(Toolbar& bar, const wchar_t* (*own)(int id));
 void SyncBars(Toolbar& main, Toolbar& props, Canvas& c);   // toggles, enabled state, contents of the property bar
 bool HandleBarClick(int id, Canvas& c);

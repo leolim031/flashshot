@@ -1,6 +1,7 @@
 #pragma once
 #include "common.h"
 #include "config.h"
+#include "i18n.h"
 #include "editor/editor.h"
 #include "capture/capture.h"
 #include "gfx/gfx.h"
@@ -19,6 +20,7 @@ public:
     int RegisterHotkeys();     // bit 0: capture hotkey registered, bit 1: editor hotkey
     void UnregisterHotkeys();
     void OnCaptured(std::shared_ptr<Image> img, bool saveAs);
+    void SetLanguage(Lang l, bool save);   // switches the interface now; `save` stores it as the user's choice
 
     HINSTANCE inst = nullptr;
     HWND hwnd = nullptr;

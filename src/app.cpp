@@ -1,6 +1,7 @@
 #include "common.h"
 #include "app.h"
 #include "settings.h"
+#include "i18n.h"
 #include <sstream>
 
 namespace {
@@ -64,8 +65,15 @@ App& TheApp() {
 bool App::Init(HINSTANCE hinst, bool interactive) {
     inst = hinst;
     cfg.Load();
+    // Interface language: the stored choice; on the first normal start ask once and remember. Test launches (with
+    // arguments) never ask and never store, they follow the Windows display language.
+    if (cfg.lang < 0 && interactive) {
+        cfg.lang = (int)PickLanguage(inst);
+        cfg.Save();
+    }
+    i18n::SetLang(cfg.lang >= 0 ? i18n::FromConfig(cfg.lang) : i18n::SystemDefault());
     if (!G().Init()) {
-        MessageBoxW(nullptr, L"无法初始化 Direct2D / Direct3D。", L"Flashshot", MB_ICONERROR);
+        MessageBoxW(nullptr, T(S::InitFailed), L"Flashshot", MB_ICONERROR);
         return false;
     }
     WNDCLASSEXW wc{ sizeof wc };
@@ -125,6 +133,16 @@ int App::RegisterHotkeys() {
     return r;
 }
 
+void App::SetLanguage(Lang l, bool save) {
+    i18n::SetLang(l);
+    if (save) {
+        cfg.lang = (int)l;
+        cfg.Save();
+    }
+    overlay.Retitle();
+    editor.Retitle();
+}
+
 void App::CheckPrtScConflict() {
     if (cfg.hkCapture.vk != VK_SNAPSHOT || cfg.prtScPrompted) return;
     const wchar_t* key = L"Control Panel\\Keyboard";
@@ -134,18 +152,12 @@ void App::CheckPrtScConflict() {
     if (!systemOwns && hkCaptureOk_) return;
     cfg.prtScPrompted = true;
     cfg.Save();
-    int r = MessageBoxW(nullptr,
-                        L"Windows 目前把 PrtSc 键分配给了系统自带的截图工具。\n\n"
-                        L"要关闭这个系统设置，让 Flashshot 使用 PrtSc 吗？\n"
-                        L"（等同于：设置 → 辅助功能 → 键盘 → 关闭“使用 Print Screen 键打开屏幕截图”）\n\n"
-                        L"选“否”则保持系统设置不变，之后可以在托盘菜单的设置里换一个快捷键。",
-                        L"Flashshot", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND);
+    int r = MessageBoxW(nullptr, T(S::PrtScPrompt), L"Flashshot", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND);
     if (r != IDYES) return;
     DWORD zero = 0;
     if (RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &zero, sizeof zero) == ERROR_SUCCESS) {
         RegisterHotkeys();
-        MessageBoxW(nullptr, L"已关闭。如果按 PrtSc 仍然打开系统截图工具，请注销并重新登录一次。", L"Flashshot",
-                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        MessageBoxW(nullptr, T(S::PrtScDone), L"Flashshot", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     }
 }
 
@@ -173,16 +185,16 @@ void App::RemoveTray() {
 
 void App::ShowTrayMenu() {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kMenuCapture, (L"截图\t" + HotkeyName(cfg.hkCapture)).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuCapture, (std::wstring(T(S::MenuCapture)) + L"\t" + HotkeyName(cfg.hkCapture)).c_str());
     HMENU delay = CreatePopupMenu();
-    for (int sec : { 3, 5, 10 }) AppendMenuW(delay, MF_STRING, kMenuDelay + sec, Format(L"%d 秒", sec).c_str());
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, L"延时截图");
-    AppendMenuW(menu, MF_STRING, kMenuEditor, (L"打开编辑器（粘贴图片标注）\t" + HotkeyName(cfg.hkEditor)).c_str());
+    for (int sec : { 3, 5, 10 }) AppendMenuW(delay, MF_STRING, kMenuDelay + sec, Format(T(S::MenuDelaySec), sec).c_str());
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, T(S::MenuDelay));
+    AppendMenuW(menu, MF_STRING, kMenuEditor, (std::wstring(T(S::MenuEditor)) + L"\t" + HotkeyName(cfg.hkEditor)).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
-    AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), kMenuAutostart, L"开机自启");
+    AppendMenuW(menu, MF_STRING, kMenuSettings, T(S::MenuSettings));
+    AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), kMenuAutostart, T(S::MenuAutostart));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuExit, L"退出");
+    AppendMenuW(menu, MF_STRING, kMenuExit, T(S::MenuExit));
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(hwnd);
@@ -444,6 +456,12 @@ void App::RunCommand(const std::wstring& cmd) {
         editor.testMode = v != 0;
     } else if (op == L"savedir") {
         saveDirOverride_ = rest();
+    } else if (op == L"lang") {   // not persisted
+        std::wstring v;
+        ss >> v;
+        SetLanguage(v == L"en" ? Lang::En : Lang::Zh, false);
+    } else if (op == L"langpick") {   // shows the first-start dialog; the answer applies to this session only
+        SetLanguage(PickLanguage(inst), false);
     } else if (op == L"backend") {   // not persisted
         std::wstring b;
         ss >> b;

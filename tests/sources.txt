@@ -3,3 +3,4 @@ src\overlay\select.cpp
 src\canvas\document.cpp
 src\canvas\guides.cpp
 src\ocr\ocr_text.cpp
+src\i18n.cpp
