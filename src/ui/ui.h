@@ -50,6 +50,9 @@ struct TbItem {
     uint32_t rgb = 0;
     float dot = 0;         // size chip: dot diameter (0 = none)
     std::wstring label;    // text button instead of an icon
+    float minWidth = 0;    // label buttons: keep at least this wide (DIPs) so a changing number does not shift the bar
+    bool hollow = false;   // swatch drawn as a ring of its colour (outline colour)
+    float ring = 0;        // ring chip: stroke width of a white ring in DIPs; < 0 draws the "none" sign
 };
 
 class Toolbar {

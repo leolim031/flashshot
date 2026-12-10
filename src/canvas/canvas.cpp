@@ -7,6 +7,8 @@ using geo::Pt;
 
 const uint32_t Canvas::kPalette[8] = { 0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x0A84FF, 0xAF52DE, 0x000000, 0xFFFFFF };
 
+const float Canvas::kOutlineLevels[4] = { 0.f, 0.06f, 0.1f, 0.15f };
+
 Canvas::Canvas() { styles_[(int)Tool::Highlighter].color = 2; }
 
 bool Canvas::HasSizes(Tool t) {
@@ -21,6 +23,7 @@ float Canvas::SizeValue(Tool t) const {
                        block[3] = { 8, 14, 22 };
     const int i = std::clamp(styles_[(int)t].size, 0, 2);
     if (IsMarkTool(t)) return MarkStroke(t, MarkSize(t) * uiScale);
+    if (t == Tool::Text) return textSize * uiScale;
     const float* v = t == Tool::Highlighter ? hl : t == Tool::Text ? text : t == Tool::Number ? num : t == Tool::Mosaic ? block : stroke;
     return v[i] * uiScale;
 }
@@ -120,7 +123,7 @@ std::vector<Canvas::Handle> Canvas::Handles(const Shape& s) const {
     if (geo::IsSegment(s.kind) && s.pts.size() >= 2) {
         h.push_back({ s.pts[0], 0 });
         h.push_back({ s.pts[1], 1 });
-    } else if (s.kind != ShapeKind::Text && s.kind != ShapeKind::Number) {
+    } else if ((s.kind != ShapeKind::Text || s.boxW > 0) && s.kind != ShapeKind::Number) {
         const D2D1_RECT_F b = geo::Box(s);
         const float xs[3] = { b.left, (b.left + b.right) / 2, b.right }, ys[3] = { b.top, (b.top + b.bottom) / 2, b.bottom };
         int id = 0;
@@ -199,7 +202,7 @@ bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
     if (editing_) {
         const D2D1_RECT_F b = geo::Box(draft_);
         if (p.x >= b.left - 4 && p.x <= b.right + 4 && p.y >= b.top - 4 && p.y <= b.bottom + 4) {
-            if (auto layout = MakeTextLayout(draft_.text, draft_.fontSize)) {   // click inside the text: move the caret
+            if (auto layout = MakeTextLayout(draft_.text, draft_.fontSize, draft_.boxW)) {   // click inside the text: move the caret
                 BOOL trailing = FALSE, inside = FALSE;
                 DWRITE_HIT_TEST_METRICS m{};
                 layout->HitTestPoint(p.x - draft_.pts[0].x, p.y - draft_.pts[0].y, &trailing, &inside, &m);
@@ -250,8 +253,15 @@ bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
         int hit = -1;
         for (int i = (int)doc.cur.shapes.size() - 1; i >= 0 && hit < 0; --i)
             if (doc.cur.shapes[(size_t)i]->kind == ShapeKind::Text && geo::Hit(*doc.cur.shapes[(size_t)i], p, Tol())) hit = i;
-        if (hit < 0 && !InBounds(p)) return false;
-        BeginText(p, hit);
+        if (hit >= 0) {
+            BeginText(p, hit);
+            return true;
+        }
+        if (!InBounds(p)) return false;
+        // A click starts a line of text there on release; a drag first draws the box the text wraps in.
+        drag_ = Drag::TextBox;
+        start_ = boxEnd_ = p;
+        Changed();
         return true;
     }
     case Tool::Number: {
@@ -319,6 +329,10 @@ void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
         Changed();
         break;
     }
+    case Drag::TextBox:
+        boxEnd_ = p;
+        Changed();
+        break;
     case Drag::Create:
         if (geo::IsStroke(draft_.kind)) {
             p = SnapStroke(p);
@@ -361,6 +375,7 @@ void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
                 if (T) to.top = to.bottom - h; else to.bottom = to.top + h;
             }
             s = geo::MapBox(orig_, from, to);
+            if (s.kind == ShapeKind::Text) FitText(s);   // the box got a new width: the text wraps anew
         }
         doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(std::move(s));
         Changed();
@@ -380,6 +395,12 @@ void Canvas::MouseUp(D2D1_POINT_2F p, bool shift) {
     MouseMove(p, shift);
     drag_ = Drag::None;
     switch (d) {
+    case Drag::TextBox: {
+        const D2D1_RECT_F b = geo::RectOf(start_, boxEnd_);
+        if (b.right - b.left >= 8.f * uiScale / zoom) BeginText(start_, -1, &b);
+        else BeginText(start_, -1);
+        break;
+    }
     case Drag::Create: {
         const bool ok = geo::IsStroke(draft_.kind) || geo::Dist(draft_.pts[0], draft_.pts[1]) >= 3.f / zoom;
         if (ok) {
@@ -438,7 +459,12 @@ D2D1_POINT_2F Canvas::SnapStroke(D2D1_POINT_2F p) const {
 bool Canvas::Wheel(D2D1_POINT_2F p, float notches, bool fine) {
     if (!OverGuide(p)) {
         // Ctrl + wheel stays with the host (editor zoom).
-        if (fine || editing_ || drag_ != Drag::None) return false;
+        if (fine || drag_ != Drag::None) return false;
+        if (editing_) {   // font size of the text being typed, and of the next text
+            textSize = geo::WheelFontSize(textSize, notches);
+            StyleChanged();
+            return true;
+        }
         const float grow = std::pow(1.12f, notches);
         if (IsMarkTool(tool_)) {   // sizes the preview, and with it every mark placed from now on
             MarkSize(tool_) = std::clamp(MarkSize(tool_) * grow, 10.f, 1600.f);
@@ -449,14 +475,23 @@ bool Canvas::Wheel(D2D1_POINT_2F p, float notches, bool fine) {
         const Shape& s = *doc.cur.shapes[(size_t)sel_];
         const D2D1_RECT_F b = geo::Bounds(s);
         const float g = 2 * Tol();
-        if (!geo::IsMark(s.kind) || p.x < b.left - g || p.x > b.right + g || p.y < b.top - g || p.y > b.bottom + g) return false;
-        const D2D1_RECT_F box = geo::Box(s);
-        const float side = std::max(box.right - box.left, box.bottom - box.top);
-        const float want = std::clamp(side * grow, 10.f * uiScale, 1600.f * uiScale);
-        if (side > 1e-3f && std::fabs(want - side) > 1e-3f) {
+        const bool text = s.kind == ShapeKind::Text;
+        if ((!geo::IsMark(s.kind) && !text) || p.x < b.left - g || p.x > b.right + g || p.y < b.top - g || p.y > b.bottom + g) return false;
+        Shape next = s;
+        if (text) {   // font size; the outline follows it
+            next.fontSize = geo::WheelFontSize(s.fontSize / uiScale, notches) * uiScale;
+            FitText(next);
+        } else {
+            const D2D1_RECT_F box = geo::Box(s);
+            const float side = std::max(box.right - box.left, box.bottom - box.top);
+            const float want = std::clamp(side * grow, 10.f * uiScale, 1600.f * uiScale);
+            if (side > 1e-3f) next = geo::ResizeAboutCentre(s, want);
+        }
+        if (std::fabs(geo::Box(next).right - geo::Box(s).right) > 1e-3f || std::fabs(geo::Box(next).bottom - geo::Box(s).bottom) > 1e-3f ||
+            next.fontSize != s.fontSize) {
             const DocState before = doc.cur;
             const bool merge = !wheelAfter_.shapes.empty() && wheelAfter_.shapes == doc.cur.shapes;
-            doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(geo::ResizeAboutCentre(s, want));
+            doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(std::move(next));
             if (!merge) doc.PushUndo(before);   // consecutive wheel steps share one undo entry
             wheelAfter_ = doc.cur;
             Changed();
@@ -521,23 +556,49 @@ void Canvas::DrawGuide(UiRes& r) {
 
 // ---------------------------------------------------------------- text editing
 
-void Canvas::BeginText(D2D1_POINT_2F p, int existing) {
+void Canvas::ApplyTextStyle(Shape& t) const {
+    t.rgb = kPalette[std::clamp(styles_[(int)Tool::Text].color, 0, 7)];
+    t.fontSize = SizeValue(Tool::Text);
+    t.outline = kOutlineLevels[std::clamp(textOutline, 0, 3)];
+    t.outlineRgb = kPalette[std::clamp(outlineColor, 0, 7)];
+}
+
+void Canvas::AdoptTextStyle(const Shape& t) {
+    textSize = std::clamp(t.fontSize / uiScale, geo::kMinFontSize, geo::kMaxFontSize);
+    int best = 0;
+    for (int i = 1; i < 4; ++i)
+        if (std::fabs(kOutlineLevels[i] - t.outline) < std::fabs(kOutlineLevels[best] - t.outline)) best = i;
+    textOutline = best;
+    for (int i = 0; i < 8; ++i) {
+        if (kPalette[i] == t.rgb) styles_[(int)Tool::Text].color = i;
+        if (kPalette[i] == t.outlineRgb) outlineColor = i;
+    }
+}
+
+void Canvas::BeginText(D2D1_POINT_2F p, int existing, const D2D1_RECT_F* box) {
     before_ = doc.cur;
     if (existing >= 0) {
         draft_ = *doc.cur.shapes[(size_t)existing];
         doc.cur.shapes.erase(doc.cur.shapes.begin() + existing);
         editIndex_ = existing;
+        AdoptTextStyle(draft_);
     } else {
         draft_ = NewShape(ShapeKind::Text, p);
-        draft_.fontSize = SizeValue(Tool::Text);
+        ApplyTextStyle(draft_);
         draft_.text.clear();
-        float h = draft_.fontSize * 1.33f;
-        if (auto layout = MakeTextLayout(L" ", draft_.fontSize)) {
-            DWRITE_TEXT_METRICS m{};
-            layout->GetMetrics(&m);
-            h = m.height;
+        if (box) {
+            draft_.boxW = std::max(box->right - box->left, draft_.fontSize);
+            draft_.boxH = box->bottom - box->top;
+            draft_.pts = { Pt(box->left, box->top), Pt(box->left, box->top) };
+        } else {
+            float h = draft_.fontSize * 1.33f;
+            if (auto layout = MakeTextLayout(L" ", draft_.fontSize)) {
+                DWRITE_TEXT_METRICS m{};
+                layout->GetMetrics(&m);
+                h = m.height;
+            }
+            draft_.pts = { Pt(p.x, p.y - h / 2), Pt(p.x, p.y + h / 2) };
         }
-        draft_.pts = { Pt(p.x, p.y - h / 2), Pt(p.x, p.y + h / 2) };
         editIndex_ = -1;
     }
     editing_ = true;
@@ -549,25 +610,29 @@ void Canvas::BeginText(D2D1_POINT_2F p, int existing) {
     Changed();
 }
 
-void Canvas::MeasureDraft() {
-    float w = 2.f, h = draft_.fontSize * 1.33f;
+void Canvas::FitText(Shape& t) {
+    float w = 2.f, h = t.fontSize * 1.33f;
     // A trailing newline has no glyphs: measure with a placeholder so the box grows with the caret line.
-    std::wstring t = draft_.text.empty() || draft_.text.back() == L'\n' ? draft_.text + L" " : draft_.text;
-    if (auto layout = MakeTextLayout(t, draft_.fontSize)) {
+    std::wstring s = t.text.empty() || t.text.back() == L'\n' ? t.text + L" " : t.text;
+    if (auto layout = MakeTextLayout(s, t.fontSize, t.boxW)) {
         DWRITE_TEXT_METRICS m{};
         layout->GetMetrics(&m);
         w = std::max(w, m.widthIncludingTrailingWhitespace);
         h = m.height;
     }
-    draft_.pts.resize(2);
-    draft_.pts[1] = Pt(draft_.pts[0].x + w, draft_.pts[0].y + h);
+    if (t.boxW > 0) {
+        w = t.boxW;
+        h = std::max(h, t.boxH);
+    }
+    t.pts.resize(2);
+    t.pts[1] = Pt(t.pts[0].x + w, t.pts[0].y + h);
 }
 
 D2D1_POINT_2F Canvas::CaretPos(float& height) const {
     height = draft_.fontSize * 1.33f;
     float x = 0, y = 0;
     std::wstring t = draft_.text + L" ";
-    if (auto layout = MakeTextLayout(t, draft_.fontSize)) {
+    if (auto layout = MakeTextLayout(t, draft_.fontSize, draft_.boxW)) {
         DWRITE_HIT_TEST_METRICS m{};
         if (SUCCEEDED(layout->HitTestTextPosition((UINT32)std::min(caret_, draft_.text.size()), FALSE, &x, &y, &m))) height = m.height;
     }
@@ -617,7 +682,8 @@ void Canvas::CommitText() {
     for (size_t i = 0; !changed && i < doc.cur.shapes.size(); ++i) {
         const Shape& a = *doc.cur.shapes[i];
         const Shape& b = *before_.shapes[i];
-        changed = &a != &b && (a.kind != b.kind || a.text != b.text || a.rgb != b.rgb || a.fontSize != b.fontSize);
+        changed = &a != &b && (a.kind != b.kind || a.text != b.text || a.rgb != b.rgb || a.fontSize != b.fontSize || a.outline != b.outline ||
+                               a.outlineRgb != b.outlineRgb || a.boxW != b.boxW || a.boxH != b.boxH);
     }
     if (changed) doc.PushUndo(before_);
     editIndex_ = -1;
@@ -626,12 +692,16 @@ void Canvas::CommitText() {
 
 void Canvas::StyleChanged() {
     if (editing_) {
-        draft_.rgb = kPalette[std::clamp(styles_[(int)Tool::Text].color, 0, 7)];
-        draft_.fontSize = SizeValue(Tool::Text);
+        ApplyTextStyle(draft_);
         MeasureDraft();
         PlaceIme();
     }
     Changed();
+}
+
+void Canvas::StepTextSize(int dir) {
+    textSize = geo::StepFontSize(textSize, dir);
+    StyleChanged();
 }
 
 // ---------------------------------------------------------------- keyboard
@@ -710,7 +780,7 @@ bool Canvas::KeyDown(UINT vk, bool ctrl, bool shift) {
         return true;
     }
     if (vk == VK_ESCAPE) {
-        if (drag_ == Drag::Create) {
+        if (drag_ == Drag::Create || drag_ == Drag::TextBox) {
             drag_ = Drag::None;
             Changed();
             return true;
@@ -784,6 +854,11 @@ void Canvas::DrawUi(UiRes& r) {
         renderer.Draw(r, s);
         dc->PopLayer();
     }
+    if (drag_ == Drag::TextBox) {
+        const D2D1_RECT_F b = geo::RectOf(start_, boxEnd_);
+        dc->DrawRectangle(b, r.Color(Rgb(0xFFFFFF, 0.9f)), px);
+        dc->DrawRectangle(b, r.Color(accent), px, DashStroke());
+    }
     if (editing_) {
         D2D1_RECT_F b = geo::Box(draft_);
         const float g = 4.f * uiScale * px;
@@ -846,7 +921,31 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
         sep.separator = true;
         push(sep);
     }
-    if (Canvas::HasSizes(t)) {
+    if (t == Tool::Text) {
+        TbItem dn{ barid::FontSmaller, Icon::None, L"缩小字号" };
+        dn.label = L"−";
+        dn.enabled = c.textSize > geo::kMinFontSize;
+        push(dn);
+        TbItem sz{ barid::FontSize, Icon::None, L"字号（输入时滚轮调节）" };
+        sz.label = std::to_wstring((int)std::lround(c.textSize));
+        sz.minWidth = 44.f;
+        push(sz);
+        TbItem up{ barid::FontLarger, Icon::None, L"放大字号" };
+        up.label = L"+";
+        up.enabled = c.textSize < geo::kMaxFontSize;
+        push(up);
+        TbItem sep;
+        sep.separator = true;
+        push(sep);
+        static const wchar_t* tips[4] = { L"无描边", L"细描边", L"中描边", L"粗描边" };
+        static const float rings[4] = { -1.f, 1.5f, 3.f, 4.5f };
+        for (int i = 0; i < 4; ++i) {
+            TbItem o{ barid::OutlineBase + i, Icon::None, tips[i] };
+            o.ring = rings[i];
+            o.toggled = c.textOutline == i;
+            push(o);
+        }
+    } else if (Canvas::HasSizes(t)) {
         static const wchar_t* tips[3] = { L"细", L"中", L"粗" };
         for (int i = 0; i < 3; ++i) {
             TbItem d{ barid::SizeBase + i, Icon::None, tips[i] };
@@ -864,6 +963,18 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
             s.swatch = true;
             s.rgb = Canvas::kPalette[i];
             s.toggled = c.Style(t).color == i;
+            push(s);
+        }
+    }
+    if (t == Tool::Text && c.textOutline > 0) {
+        TbItem sep;
+        sep.separator = true;
+        push(sep);
+        for (int i = 0; i < 8; ++i) {
+            TbItem s{ barid::OutlineColorBase + i, Icon::None, L"描边颜色" };
+            s.swatch = s.hollow = true;
+            s.rgb = Canvas::kPalette[i];
+            s.toggled = c.outlineColor == i;
             push(s);
         }
     }
@@ -889,6 +1000,20 @@ bool HandleBarClick(int id, Canvas& c) {
     }
     if (id >= barid::ColorBase && id < barid::ColorBase + 8) {
         c.Style(t).color = id - barid::ColorBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id == barid::FontSmaller || id == barid::FontLarger) {
+        c.StepTextSize(id == barid::FontLarger ? 1 : -1);
+        return true;
+    }
+    if (id >= barid::OutlineBase && id < barid::OutlineBase + 4) {
+        c.textOutline = id - barid::OutlineBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id >= barid::OutlineColorBase && id < barid::OutlineColorBase + 8) {
+        c.outlineColor = id - barid::OutlineColorBase;
         c.StyleChanged();
         return true;
     }

@@ -5,16 +5,73 @@ using namespace ui;
 
 const wchar_t* const kAnnotFont = L"Segoe UI";
 
-com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSize) {
+com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSize, float wrapWidth) {
     com_ptr<IDWriteTextLayout> layout;
     auto* f = TextFormat(kAnnotFont, fontSize, 600);
     if (!f) return nullptr;
-    if (FAILED(G().dw->CreateTextLayout(text.c_str(), (UINT32)text.size(), f, 100000.f, 100000.f, layout.put()))) return nullptr;
+    const float w = wrapWidth > 0 ? wrapWidth : 100000.f;
+    if (FAILED(G().dw->CreateTextLayout(text.c_str(), (UINT32)text.size(), f, w, 100000.f, layout.put()))) return nullptr;
     layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    // Emergency break: a long URL or an unbroken CJK run still wraps inside the box.
+    layout->SetWordWrapping(wrapWidth > 0 ? DWRITE_WORD_WRAPPING_EMERGENCY_BREAK : DWRITE_WORD_WRAPPING_NO_WRAP);
     return layout;
 }
+
+namespace {
+// Strokes the outline of every glyph run of a layout. Lives on the stack for one Draw call.
+class OutlineRenderer final : public IDWriteTextRenderer {
+public:
+    OutlineRenderer(ID2D1DeviceContext* dc, ID2D1Brush* brush, float width) : dc_(dc), brush_(brush), width_(width) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (id == __uuidof(IUnknown) || id == __uuidof(IDWritePixelSnapping) || id == __uuidof(IDWriteTextRenderer)) {
+            *out = this;
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* disabled) override {
+        *disabled = TRUE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* m) override {
+        dc_->GetTransform(reinterpret_cast<D2D1_MATRIX_3X2_F*>(m));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* ppd) override {
+        float x = 96, y = 96;
+        dc_->GetDpi(&x, &y);
+        *ppd = x / 96.f;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE, const DWRITE_GLYPH_RUN* run,
+                                           const DWRITE_GLYPH_RUN_DESCRIPTION*, IUnknown*) override {
+        com_ptr<ID2D1PathGeometry> g;
+        com_ptr<ID2D1GeometrySink> sink;
+        if (!run->glyphCount || FAILED(G().d2d->CreatePathGeometry(g.put())) || FAILED(g->Open(sink.put()))) return S_OK;
+        const HRESULT hr = run->fontFace->GetGlyphRunOutline(run->fontEmSize, run->glyphIndices, run->glyphAdvances, run->glyphOffsets,
+                                                             run->glyphCount, run->isSideways, run->bidiLevel % 2, sink.get());
+        if (FAILED(hr) || FAILED(sink->Close())) return S_OK;
+        D2D1_MATRIX_3X2_F old;
+        dc_->GetTransform(&old);
+        dc_->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * old);
+        dc_->DrawGeometry(g.get(), brush_, width_, RoundStroke());
+        dc_->SetTransform(old);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT, const DWRITE_UNDERLINE*, IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH*, IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { return S_OK; }
+
+private:
+    ID2D1DeviceContext* dc_;
+    ID2D1Brush* brush_;
+    float width_;
+};
+}   // namespace
 
 // Smooth freehand path: quadratic segments through the midpoints of the recorded polyline.
 com_ptr<ID2D1PathGeometry> StrokeGeometry(const std::vector<D2D1_POINT_2F>& pts) {
@@ -196,8 +253,18 @@ void ShapeRenderer::Draw(UiRes& r, const Shape& s) {
         break;
     case ShapeKind::Text:
         if (!s.text.empty())
-            if (auto layout = MakeTextLayout(s.text, s.fontSize))
-                dc->DrawTextLayout(s.pts[0], layout.get(), r.Color(col), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            if (auto layout = MakeTextLayout(s.text, s.fontSize, s.boxW)) {
+                // Outline of the whole text first, then the fill on top, so a stroke never covers a neighbouring glyph.
+                // The stroke is centred on the glyph edge: twice the visible width, the inner half hidden by the fill.
+                const float o = geo::TextOutlineWidth(s);
+                D2D1_DRAW_TEXT_OPTIONS opt = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                if (o > 0) {
+                    OutlineRenderer outline(dc, r.Color(Rgb(s.outlineRgb)), o * 2);
+                    layout->Draw(nullptr, &outline, s.pts[0].x, s.pts[0].y);
+                    opt = (D2D1_DRAW_TEXT_OPTIONS)(opt | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);   // keep the fill aligned with the unsnapped outline
+                }
+                dc->DrawTextLayout(s.pts[0], layout.get(), r.Color(col), opt);
+            }
         break;
     case ShapeKind::Number: {
         const float rad = s.width / 2;
