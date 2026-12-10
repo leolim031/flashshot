@@ -9,6 +9,7 @@
 class Editor {
 public:
     void Init(HINSTANCE inst) { inst_ = inst; }
+    void Retitle();   // after a language change
     void Show();                    // creates the window on first use
     // Opens with the clipboard image when the editor is empty; `replace` also discards an existing document for it.
     void ShowWithClipboard(bool replace = false);

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "i18n.h"
 #include "output/output.h"
 
 static com_ptr<IWICImagingFactory> WicFactory() {
@@ -163,7 +164,7 @@ bool ShowSaveDialog(HWND owner, std::wstring& path, bool jpeg) {
 bool ShowOpenDialog(HWND owner, std::wstring& path) {
     com_ptr<IFileOpenDialog> dlg;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dlg.put())))) return false;
-    const COMDLG_FILTERSPEC types[] = { { L"图片", L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff" }, { L"所有文件", L"*.*" } };
+    const COMDLG_FILTERSPEC types[] = { { T(S::FilterImages), L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff" }, { T(S::FilterAll), L"*.*" } };
     dlg->SetFileTypes(2, types);
     if (FAILED(dlg->Show(owner))) return false;
     com_ptr<IShellItem> item;

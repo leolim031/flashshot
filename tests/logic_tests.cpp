@@ -4,6 +4,7 @@
 #include "canvas/guides.h"
 #include "canvas/shape.h"
 #include "ocr/ocr_text.h"
+#include "i18n.h"
 #include <cstdio>
 
 static int g_fail = 0, g_total = 0;
@@ -229,6 +230,29 @@ static void TestTextStyle() {
     CHECK((shifted.boxW == 200 && shifted.pts[0].x == 15));
 }
 
+// Every string exists in both languages, and both carry the same printf specifiers in the same order.
+static std::wstring Specifiers(const wchar_t* s) {
+    std::wstring r;
+    for (; *s; ++s)
+        if (*s == L'%' && s[1]) r += *++s;
+    return r;
+}
+
+static void TestStrings() {
+    for (int i = 0; i < (int)S::Count; ++i) {
+        const wchar_t* zh = i18n::Get((S)i, Lang::Zh);
+        const wchar_t* en = i18n::Get((S)i, Lang::En);
+        CHECK(zh && *zh && en && *en);
+        CHECK(Specifiers(zh) == Specifiers(en));
+    }
+    CHECK(Specifiers(i18n::Get(S::SetHotkeyFailed, Lang::En)) == L"s");
+    CHECK(i18n::FromConfig(0) == Lang::Zh && i18n::FromConfig(1) == Lang::En && i18n::FromConfig(7) == Lang::En);
+    i18n::SetLang(Lang::En);
+    CHECK(std::wstring(T(S::ToolPen)) == L"Pen");
+    i18n::SetLang(Lang::Zh);
+    CHECK(std::wstring(T(S::ToolPen)) == L"画笔");
+}
+
 static void TestDocument() {
     Document d;
     auto add = [&](int n) {
@@ -348,6 +372,7 @@ int main() {
     TestGeo();
     TestDocument();
     TestTextStyle();
+    TestStrings();
     TestRectFromPoints();
     TestHitGrip();
     TestDragGrip();

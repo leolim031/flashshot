@@ -31,6 +31,8 @@ void Config::Load() {
     format = std::clamp(geti(L"format", format), 0, 1);
     magnifier = geti(L"magnifier", 0) != 0;
     prtScPrompted = geti(L"prtScPrompted", 0) != 0;
+    lang = geti(L"lang", -1);
+    if (lang != 0 && lang != 1) lang = -1;
     wchar_t buf[1024];
     GetPrivateProfileStringW(kSec, L"saveDir", L"", buf, 1024, f);
     saveDir = buf;
@@ -61,5 +63,6 @@ void Config::Save() const {
     seti(L"format", format);
     seti(L"magnifier", magnifier ? 1 : 0);
     seti(L"prtScPrompted", prtScPrompted ? 1 : 0);
+    if (lang >= 0) seti(L"lang", lang);   // never written until the user has picked one
     WritePrivateProfileStringW(kSec, L"saveDir", saveDir.c_str(), f);
 }

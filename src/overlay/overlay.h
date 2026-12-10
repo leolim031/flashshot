@@ -45,6 +45,7 @@ public:
     void BarClick(int id) { OnBarClick(id); }
     bool Dump(const std::wstring& path);   // renders the current view to a PNG
     void SetSticky(bool on) { sticky_ = on; }   // tests: stay open when focus is lost
+    void Retitle();                 // after a language change
 
 private:
     enum class St { Choosing, Dragging, Selected, Adjusting };

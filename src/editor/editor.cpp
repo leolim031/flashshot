@@ -1,6 +1,7 @@
 #include "common.h"
 #include "editor/editor.h"
 #include "app.h"
+#include "i18n.h"
 
 using namespace ui;
 
@@ -9,6 +10,16 @@ const wchar_t* kClass = L"FS_Editor";
 const wchar_t* kTitle = L"Flashshot";
 enum : int { kIdOpen = 30, kIdSave = 31, kIdCopy = 32, kIdOcr = 33, kIdOcrCopyAll = 34 };
 enum : UINT_PTR { kTipTimer = 1, kFlashTimer = 2 };
+
+const wchar_t* OwnTip(int id) {
+    switch (id) {
+    case kIdOcr: return T(S::Ocr);
+    case kIdOpen: return T(S::OpenCtrlO);
+    case kIdSave: return T(S::SaveCtrlS);
+    case kIdCopy: return T(S::CopyCtrlC);
+    default: return nullptr;
+    }
+}
 const float kTopBand = 108.f;  // height reserved for the toolbar and the bar under it, in DIPs
 }
 
@@ -41,10 +52,10 @@ bool Editor::EnsureWindow() {
 
     AddToolButtons(mainBar_, true);
     mainBar_.AddSeparator();
-    mainBar_.Add(kIdOcr, Icon::Ocr, L"提取文字");
-    mainBar_.Add(kIdOpen, Icon::Open, L"打开图片 (Ctrl+O)");
-    mainBar_.Add(kIdSave, Icon::Save, L"保存 (Ctrl+S)");
-    mainBar_.Add(kIdCopy, Icon::Copy, L"复制 (Ctrl+C)");
+    mainBar_.Add(kIdOcr, Icon::Ocr, OwnTip(kIdOcr));
+    mainBar_.Add(kIdOpen, Icon::Open, OwnTip(kIdOpen));
+    mainBar_.Add(kIdSave, Icon::Save, OwnTip(kIdSave));
+    mainBar_.Add(kIdCopy, Icon::Copy, OwnTip(kIdCopy));
     mainBar_.visible = true;
     canvas_.hwnd = hwnd_;
     canvas_.onChange = [this] { OnCanvasChanged(); };
@@ -196,7 +207,7 @@ LRESULT Editor::WndProc(UINT m, WPARAM w, LPARAM l) {
         if (DragQueryFileW((HDROP)w, 0, path, (UINT)std::size(path))) {
             Image img;
             if (LoadImageFile(path, img)) PasteImage(std::make_shared<Image>(std::move(img)));
-            else Flash(L"无法打开这个文件");
+            else Flash(T(S::CantOpen));
         }
         DragFinish((HDROP)w);
         SetForegroundWindow(hwnd_);
@@ -325,7 +336,7 @@ bool Editor::CopyToClipboard() {
     auto img = std::make_shared<Image>();
     if (!Compose(*img)) return false;
     const bool ok = TheApp().clip.Set(TheApp().hwnd, img);
-    Flash(ok ? L"已复制" : L"复制失败");
+    Flash(ok ? T(S::Copied) : T(S::CopyFailed));
     Invalidate();
     return ok;
 }
@@ -334,7 +345,7 @@ bool Editor::SaveTo(const std::wstring& path) {
     auto img = std::make_shared<Image>();
     if (!Compose(*img)) return false;
     SaveImageAsync(img, path);
-    Flash(L"已保存");
+    Flash(T(S::Saved));
     Invalidate();
     return true;
 }
@@ -436,6 +447,12 @@ void Editor::Layout() {
     }
 }
 
+void Editor::Retitle() {
+    if (!hwnd_) return;
+    RetitleBar(mainBar_, OwnTip);
+    OnCanvasChanged();
+}
+
 void Editor::OnCanvasChanged() {
     // An undo or redo of a crop changes the canvas: follow it with the view.
     if (ocr_.active && (canvas_.tool() != Tool::None || !ocr_.Matches(canvas_.doc.cur))) ocr_.Close();
@@ -480,7 +497,7 @@ void Editor::MouseDown(int x, int y) {
     }
     const D2D1_POINT_2F p = ToDoc(x, y);
     if (const int line = ocr_.Hit(p); line >= 0) {   // a recognised line: copy just that one
-        Flash(SetClipboardText(TheApp().hwnd, ocr_.lines[(size_t)line].text) ? L"已复制这一行文字" : L"复制失败");
+        Flash(SetClipboardText(TheApp().hwnd, ocr_.lines[(size_t)line].text) ? T(S::CopiedLine) : T(S::CopyFailed));
         return;
     }
     if (canvas_.tool() == Tool::Crop && !canvas_.EditingText()) {
@@ -581,7 +598,7 @@ void Editor::KeyDown(UINT vk, bool ctrl, bool shift) {
     if (ctrl) {
         switch (vk) {
         case 'V':
-            if (!PasteFromClipboard()) Flash(L"剪贴板里没有图片");
+            if (!PasteFromClipboard()) Flash(T(S::NoClipboardImage));
             break;
         case 'C': CopyToClipboard(); break;
         case 'S': BarClick(kIdSave); break;
@@ -611,7 +628,7 @@ void Editor::BarClick(int id) {
     switch (id) {
     case kIdOpen: {
         std::wstring path;
-        if (ShowOpenDialog(hwnd_, path) && !OpenFile(path)) Flash(L"无法打开这个文件");
+        if (ShowOpenDialog(hwnd_, path) && !OpenFile(path)) Flash(T(S::CantOpen));
         break;
     }
     case kIdSave: {
@@ -632,7 +649,7 @@ void Editor::BarClick(int id) {
         }
         break;
     case kIdOcrCopyAll:
-        if (!ocr_.lines.empty()) Flash(SetClipboardText(TheApp().hwnd, ocr_.AllText()) ? L"已复制全部文字" : L"复制失败");
+        if (!ocr_.lines.empty()) Flash(SetClipboardText(TheApp().hwnd, ocr_.AllText()) ? T(S::CopiedAllText) : T(S::CopyFailed));
         break;
     }
 }
@@ -706,7 +723,7 @@ void Editor::DrawScene(ID2D1DeviceContext* dc) {
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
     } else {
         const D2D1_RECT_F area = D2D1::RectF(0, kTopBand * scale_, (float)rc.right, (float)rc.bottom);
-        DrawLabel(r, L"Ctrl+V 粘贴图片，或把图片文件拖进来", area, 15.f * scale_, Rgb(0xFFFFFF, 0.55f));
+        DrawLabel(r, T(S::EditorHint), area, 15.f * scale_, Rgb(0xFFFFFF, 0.55f));
     }
     mainBar_.Draw(r);
     propsBar_.Draw(r);

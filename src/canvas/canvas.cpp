@@ -1,5 +1,6 @@
 #include "common.h"
 #include "canvas/canvas.h"
+#include "i18n.h"
 #include <imm.h>
 
 using namespace ui;
@@ -873,29 +874,55 @@ void Canvas::DrawUi(UiRes& r) {
 
 // ---------------------------------------------------------------- toolbars
 
+namespace {
+struct ToolButton {
+    Tool tool;
+    Icon icon;
+    S tip;
+};
+const ToolButton kToolButtons[] = {
+    { Tool::Pen, Icon::Pen, S::ToolPen },          { Tool::Highlighter, Icon::Highlighter, S::ToolHighlighter },
+    { Tool::Rect, Icon::Rect, S::ToolRect },       { Tool::Ellipse, Icon::Ellipse, S::ToolEllipse },
+    { Tool::Arrow, Icon::Arrow, S::ToolArrow },    { Tool::Line, Icon::Line, S::ToolLine },
+    { Tool::Text, Icon::Text, S::ToolText },       { Tool::Mosaic, Icon::Mosaic, S::ToolMosaic },
+    { Tool::Number, Icon::Number, S::ToolNumber }, { Tool::Cross, Icon::Cross, S::ToolCross },
+    { Tool::Check, Icon::Check, S::ToolCheck },    { Tool::Eraser, Icon::Eraser, S::ToolEraser },
+    { Tool::Crop, Icon::Crop, S::ToolCrop },
+};
+}   // namespace
+
+const wchar_t* ToolButtonTip(int id) {
+    for (auto& t : kToolButtons)
+        if (id == barid::ToolBase + (int)t.tool) return T(t.tip);
+    switch (id) {
+    case barid::Ruler: return T(S::ToolRuler);
+    case barid::Protractor: return T(S::ToolProtractor);
+    case barid::Undo: return T(S::Undo);
+    case barid::Redo: return T(S::Redo);
+    default: return nullptr;
+    }
+}
+
 void AddToolButtons(Toolbar& bar, bool withCrop) {
-    struct T {
-        Tool tool;
-        Icon icon;
-        const wchar_t* tip;
-    };
-    static const T tools[] = {
-        { Tool::Pen, Icon::Pen, L"画笔" },         { Tool::Highlighter, Icon::Highlighter, L"荧光笔" },
-        { Tool::Rect, Icon::Rect, L"矩形" },       { Tool::Ellipse, Icon::Ellipse, L"椭圆" },
-        { Tool::Arrow, Icon::Arrow, L"箭头" },     { Tool::Line, Icon::Line, L"直线" },
-        { Tool::Text, Icon::Text, L"文字" },       { Tool::Mosaic, Icon::Mosaic, L"马赛克 / 模糊" },
-        { Tool::Number, Icon::Number, L"序号" },   { Tool::Cross, Icon::Cross, L"打叉（点击放置，滚轮缩放）" },
-        { Tool::Check, Icon::Check, L"打勾（点击放置，滚轮缩放）" },
-        { Tool::Eraser, Icon::Eraser, L"橡皮" },
-    };
-    for (auto& t : tools) bar.Add(barid::ToolBase + (int)t.tool, t.icon, t.tip);
-    if (withCrop) bar.Add(barid::ToolBase + (int)Tool::Crop, Icon::Crop, L"裁剪");
+    for (auto& t : kToolButtons) {
+        if (t.tool == Tool::Crop && !withCrop) continue;
+        const int id = barid::ToolBase + (int)t.tool;
+        bar.Add(id, t.icon, ToolButtonTip(id));
+    }
     bar.AddSeparator();
-    bar.Add(barid::Ruler, Icon::Ruler, L"尺子（拖动移动，滚轮旋转，画笔贴边画直线）");
-    bar.Add(barid::Protractor, Icon::Protractor, L"量角器（拖动移动，滚轮缩放，画笔贴边画弧线）");
+    bar.Add(barid::Ruler, Icon::Ruler, ToolButtonTip(barid::Ruler));
+    bar.Add(barid::Protractor, Icon::Protractor, ToolButtonTip(barid::Protractor));
     bar.AddSeparator();
-    bar.Add(barid::Undo, Icon::Undo, L"撤销 (Ctrl+Z)");
-    bar.Add(barid::Redo, Icon::Redo, L"重做 (Ctrl+Y)");
+    bar.Add(barid::Undo, Icon::Undo, ToolButtonTip(barid::Undo));
+    bar.Add(barid::Redo, Icon::Redo, ToolButtonTip(barid::Redo));
+}
+
+void RetitleBar(Toolbar& bar, const wchar_t* (*own)(int id)) {
+    for (auto& it : bar.items) {
+        if (it.separator) continue;
+        if (const wchar_t* t = ToolButtonTip(it.id)) it.tip = t;
+        else if (const wchar_t* o = own ? own(it.id) : nullptr) it.tip = o;
+    }
 }
 
 void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
@@ -911,10 +938,10 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
     std::vector<TbItem> items;
     auto push = [&](TbItem i) { items.push_back(i); };
     if (t == Tool::Mosaic) {
-        TbItem a{ barid::MosaicBrush, Icon::Pen, L"涂抹" };
+        TbItem a{ barid::MosaicBrush, Icon::Pen, T(S::MosaicBrush) };
         a.toggled = c.mosaicBrush;
         push(a);
-        TbItem b{ barid::MosaicBlur, Icon::Blur, L"模糊" };
+        TbItem b{ barid::MosaicBlur, Icon::Blur, T(S::MosaicBlur) };
         b.toggled = c.mosaicBlur;
         push(b);
         TbItem sep;
@@ -922,33 +949,33 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
         push(sep);
     }
     if (t == Tool::Text) {
-        TbItem dn{ barid::FontSmaller, Icon::None, L"缩小字号" };
+        TbItem dn{ barid::FontSmaller, Icon::None, T(S::FontSmaller) };
         dn.label = L"−";
         dn.enabled = c.textSize > geo::kMinFontSize;
         push(dn);
-        TbItem sz{ barid::FontSize, Icon::None, L"字号（输入时滚轮调节）" };
+        TbItem sz{ barid::FontSize, Icon::None, T(S::FontSize) };
         sz.label = std::to_wstring((int)std::lround(c.textSize));
         sz.minWidth = 44.f;
         push(sz);
-        TbItem up{ barid::FontLarger, Icon::None, L"放大字号" };
+        TbItem up{ barid::FontLarger, Icon::None, T(S::FontLarger) };
         up.label = L"+";
         up.enabled = c.textSize < geo::kMaxFontSize;
         push(up);
         TbItem sep;
         sep.separator = true;
         push(sep);
-        static const wchar_t* tips[4] = { L"无描边", L"细描边", L"中描边", L"粗描边" };
+        const S tips[4] = { S::OutlineNone, S::OutlineThin, S::OutlineMedium, S::OutlineThick };
         static const float rings[4] = { -1.f, 1.5f, 3.f, 4.5f };
         for (int i = 0; i < 4; ++i) {
-            TbItem o{ barid::OutlineBase + i, Icon::None, tips[i] };
+            TbItem o{ barid::OutlineBase + i, Icon::None, T(tips[i]) };
             o.ring = rings[i];
             o.toggled = c.textOutline == i;
             push(o);
         }
     } else if (Canvas::HasSizes(t)) {
-        static const wchar_t* tips[3] = { L"细", L"中", L"粗" };
+        const S tips[3] = { S::SizeThin, S::SizeMedium, S::SizeThick };
         for (int i = 0; i < 3; ++i) {
-            TbItem d{ barid::SizeBase + i, Icon::None, tips[i] };
+            TbItem d{ barid::SizeBase + i, Icon::None, T(tips[i]) };
             d.dot = 5.f + i * 4.f;
             d.toggled = c.Style(t).size == i;
             push(d);
@@ -971,7 +998,7 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
         sep.separator = true;
         push(sep);
         for (int i = 0; i < 8; ++i) {
-            TbItem s{ barid::OutlineColorBase + i, Icon::None, L"描边颜色" };
+            TbItem s{ barid::OutlineColorBase + i, Icon::None, T(S::OutlineColor) };
             s.swatch = s.hollow = true;
             s.rgb = Canvas::kPalette[i];
             s.toggled = c.outlineColor == i;

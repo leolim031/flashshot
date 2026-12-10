@@ -1,6 +1,7 @@
 #include "common.h"
 #include "ocr/ocr.h"
 #include "ocr/ocr_text.h"
+#include "i18n.h"
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -60,7 +61,7 @@ void SortLines(std::vector<OcrLine>& v) {
 void Recognize(const Image& img, float scale, D2D1_POINT_2F origin, OcrOutput& out) {
     using winrt::Windows::Security::Cryptography::CryptographicBuffer;
     if ((uint32_t)std::max(img.w, img.h) > wocr::OcrEngine::MaxImageDimension()) {
-        out.error = L"图片太大，无法识别";
+        out.error = T(S::OcrTooBig);
         return;
     }
     // Engines: the user's own language, plus a CJK one (it also reads Latin text, the reverse is not true).
@@ -87,7 +88,7 @@ void Recognize(const Image& img, float scale, D2D1_POINT_2F origin, OcrOutput& o
             if (StartsWith(std::wstring(l), L"zh")) out.missingChinese = true;
     }
     if (!profile && !cjk) {
-        out.error = L"系统没有安装 OCR 语言包";
+        out.error = T(S::OcrNoLanguage);
         return;
     }
     const auto buf = CryptographicBuffer::CreateFromByteArray({ img.px.data(), img.px.data() + img.px.size() });
@@ -135,14 +136,14 @@ void OcrView::Begin(const Image& img, D2D1_POINT_2F origin, HWND notify, const D
     Close();
     active = true;
     busy = true;
-    status = L"正在识别…";
+    status = T(S::OcrRunning);
     basis_ = basis;
     serial_ = ++g_serial;
     int k = 1;
     std::shared_ptr<Image> in = img.empty() ? nullptr : Prepare(img, k);
     if (!in) {
         busy = false;
-        status = L"识别失败";
+        status = T(S::OcrFailed);
         return;
     }
     const uint32_t serial = serial_;
@@ -154,10 +155,10 @@ void OcrView::Begin(const Image& img, D2D1_POINT_2F origin, HWND notify, const D
             SortLines(out->lines);
         } catch (const winrt::hresult_error& e) {
             out->lines.clear();
-            out->error = L"识别失败：" + std::wstring(e.message());
+            out->error = Format(T(S::OcrFailedWith), std::wstring(e.message()).c_str());
         } catch (...) {
             out->lines.clear();
-            out->error = L"识别失败";
+            out->error = T(S::OcrFailed);
         }
         if (!PostMessageW(notify, WM_OCR_DONE, serial, (LPARAM)out)) delete out;
     }).detach();
@@ -170,7 +171,7 @@ bool OcrView::OnDone(WPARAM serial, LPARAM result) {
     hover = -1;
     lines = std::move(out->lines);
     if (!out->error.empty()) status = out->error;
-    else if (lines.empty()) status = out->missingChinese ? L"没有识别到文字（未安装中文 OCR 语言包）" : L"没有识别到文字";
+    else if (lines.empty()) status = out->missingChinese ? T(S::OcrNoTextNoZh) : T(S::OcrNoText);
     else status.clear();
     return true;
 }
@@ -229,8 +230,8 @@ void OcrView::SyncBar(Toolbar& bar, int copyAllId) const {
     TbItem it;
     if (status.empty()) {
         it.id = copyAllId;
-        it.label = L"复制全部文字";
-        it.tip = L"点击某一行只复制那一行 (Ctrl+C 复制全部)";
+        it.label = T(S::OcrCopyAll);
+        it.tip = T(S::OcrCopyAllTip);
     } else {
         it.label = status;
         it.enabled = false;
