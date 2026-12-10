@@ -41,4 +41,7 @@ private:
 extern const wchar_t* const kAnnotFont;
 // wrapWidth > 0: lines wrap at that width (text boxes); otherwise one line per paragraph.
 com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSize, float wrapWidth = 0.f);
+// Layout of a text shape as it is drawn: wrapped (text box) and aligned within its box. `origin` receives where the
+// layout's top-left goes. `text` is usually s.text; editing passes it with a placeholder for the caret line.
+com_ptr<IDWriteTextLayout> ShapeTextLayout(const Shape& s, const std::wstring& text, D2D1_POINT_2F* origin);
 com_ptr<ID2D1PathGeometry> StrokeGeometry(const std::vector<D2D1_POINT_2F>& pts);

@@ -18,6 +18,22 @@ com_ptr<IDWriteTextLayout> MakeTextLayout(const std::wstring& text, float fontSi
     return layout;
 }
 
+com_ptr<IDWriteTextLayout> ShapeTextLayout(const Shape& s, const std::wstring& text, D2D1_POINT_2F* origin) {
+    const D2D1_RECT_F box = geo::Box(s);
+    // Auto-width text gets its own measured width so centre / right line up the lines among themselves.
+    auto layout = MakeTextLayout(text, s.fontSize, s.boxW > 0 ? s.boxW : std::max(1.f, box.right - box.left));
+    if (!layout) return nullptr;
+    if (s.boxW <= 0) layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    static const DWRITE_TEXT_ALIGNMENT h[3] = { DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING };
+    layout->SetTextAlignment(h[std::min<int>(s.alignH, 2)]);
+    if (origin) {
+        DWRITE_TEXT_METRICS m{};
+        layout->GetMetrics(&m);
+        *origin = D2D1::Point2F(box.left, box.top + geo::TextOffsetY(s, m.height));
+    }
+    return layout;
+}
+
 namespace {
 // Strokes the outline of every glyph run of a layout. Lives on the stack for one Draw call.
 class OutlineRenderer final : public IDWriteTextRenderer {
@@ -251,21 +267,23 @@ void ShapeRenderer::Draw(UiRes& r, const Shape& s) {
             }
         }
         break;
-    case ShapeKind::Text:
+    case ShapeKind::Text: {
+        D2D1_POINT_2F at{};
         if (!s.text.empty())
-            if (auto layout = MakeTextLayout(s.text, s.fontSize, s.boxW)) {
+            if (auto layout = ShapeTextLayout(s, s.text, &at)) {
                 // Outline of the whole text first, then the fill on top, so a stroke never covers a neighbouring glyph.
                 // The stroke is centred on the glyph edge: twice the visible width, the inner half hidden by the fill.
                 const float o = geo::TextOutlineWidth(s);
                 D2D1_DRAW_TEXT_OPTIONS opt = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
                 if (o > 0) {
                     OutlineRenderer outline(dc, r.Color(Rgb(s.outlineRgb)), o * 2);
-                    layout->Draw(nullptr, &outline, s.pts[0].x, s.pts[0].y);
+                    layout->Draw(nullptr, &outline, at.x, at.y);
                     opt = (D2D1_DRAW_TEXT_OPTIONS)(opt | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);   // keep the fill aligned with the unsnapped outline
                 }
-                dc->DrawTextLayout(s.pts[0], layout.get(), r.Color(col), opt);
+                dc->DrawTextLayout(at, layout.get(), r.Color(col), opt);
             }
         break;
+    }
     case ShapeKind::Number: {
         const float rad = s.width / 2;
         dc->FillEllipse(D2D1::Ellipse(s.pts[0], rad, rad), r.Color(col));

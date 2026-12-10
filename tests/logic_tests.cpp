@@ -228,6 +228,21 @@ static void TestTextStyle() {
     CHECK(narrow.boxW == 20);
     Shape shifted = geo::Translate(wide, 5, 5);
     CHECK((shifted.boxW == 200 && shifted.pts[0].x == 15));
+
+    // Vertical alignment places the text inside a box taller than it; auto-width text has no spare height.
+    Shape tall = box;
+    tall.pts = { geo::Pt(0, 0), geo::Pt(50, 100) };
+    CHECK(geo::TextOffsetY(tall, 40) == 0);
+    tall.alignV = 1;
+    CHECK(geo::TextOffsetY(tall, 40) == 30);
+    tall.alignV = 2;
+    CHECK(geo::TextOffsetY(tall, 40) == 60);
+    CHECK(geo::TextOffsetY(tall, 120) == 0);   // text taller than the box: from the top
+    Shape tallMoved = geo::Translate(tall, 3, 3);
+    CHECK((tallMoved.alignV == 2 && geo::TextOffsetY(tallMoved, 40) == 60));
+    Shape free = t;
+    free.alignV = 2;
+    CHECK(geo::TextOffsetY(free, 10) == 0);
 }
 
 // Every string exists in both languages, and both carry the same printf specifiers in the same order.

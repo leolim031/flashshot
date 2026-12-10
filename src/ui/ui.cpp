@@ -130,6 +130,27 @@ void DrawIcon(UiRes& r, Icon ic, const D2D1_RECT_F& box, const D2D1_COLOR_F& col
         }
         break;
     }
+    case Icon::AlignLeft:
+    case Icon::AlignCenter:
+    case Icon::AlignRight: {   // four lines of text, alternately long and short, lined up on one side or the middle
+        const int a = (int)ic - (int)Icon::AlignLeft;
+        for (int i = 0; i < 4; ++i) {
+            const float len = i % 2 ? 9.f : 13.f, y = 5.f + i * 3.4f;
+            const float x0 = a == 0 ? 3.5f : a == 1 ? 10 - len / 2 : 16.5f - len;
+            line(x0, y, x0 + len, y);
+        }
+        break;
+    }
+    case Icon::AlignTop:
+    case Icon::AlignMiddle:
+    case Icon::AlignBottom: {   // a box with two lines of text at its top, middle or bottom
+        const int a = (int)ic - (int)Icon::AlignTop;
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(R(3, 3, 17, 17), 1.5f * s, 1.5f * s), br, std::max(1.f, 1.1f * s));
+        const float y = a == 0 ? 6.8f : a == 1 ? 8.5f : 10.2f;
+        line(6, y, 14, y);
+        line(6, y + 3.4f, 11.5f, y + 3.4f);
+        break;
+    }
     case Icon::Close:
         line(5.5f, 5.5f, 14.5f, 14.5f);
         line(14.5f, 5.5f, 5.5f, 14.5f);

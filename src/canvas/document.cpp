@@ -219,6 +219,12 @@ int NextNumber(const DocState& d) {
     return n + 1;
 }
 
+float TextOffsetY(const Shape& s, float textHeight) {
+    if (s.kind != ShapeKind::Text || s.boxW <= 0 || s.pts.size() < 2) return 0.f;
+    const float spare = s.pts[1].y - s.pts[0].y - textHeight;
+    return spare > 0 ? spare * std::min<int>(s.alignV, 2) / 2.f : 0.f;
+}
+
 float TextOutlineWidth(const Shape& s) {
     if (s.kind != ShapeKind::Text || s.outline <= 0) return 0.f;
     return std::max(1.f, s.fontSize * s.outline);
