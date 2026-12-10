@@ -152,10 +152,8 @@ bool Canvas::WouldHit(D2D1_POINT_2F p) const {
 }
 
 LPCWSTR Canvas::CursorAt(D2D1_POINT_2F p) const {
-    if (editing_) {
-        const D2D1_RECT_F b = geo::Box(draft_);
-        if (p.x >= b.left - 4 && p.x <= b.right + 4 && p.y >= b.top - 4 && p.y <= b.bottom + 4) return IDC_IBEAM;
-    }
+    if (drag_ == Drag::MoveText) return IDC_SIZEALL;
+    if (const int e = EditHit(p)) return e == 1 ? IDC_IBEAM : IDC_SIZEALL;
     if (OverGuide(p)) return IDC_SIZEALL;
     switch (tool_) {
     case Tool::None: {
@@ -201,16 +199,23 @@ void Canvas::EraseAt(D2D1_POINT_2F p) {
 bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
     (void)shift;
     if (editing_) {
-        const D2D1_RECT_F b = geo::Box(draft_);
-        if (p.x >= b.left - 4 && p.x <= b.right + 4 && p.y >= b.top - 4 && p.y <= b.bottom + 4) {
-            if (auto layout = MakeTextLayout(draft_.text, draft_.fontSize, draft_.boxW)) {   // click inside the text: move the caret
+        const int e = EditHit(p);
+        if (e == 1) {
+            D2D1_POINT_2F at{};
+            if (auto layout = ShapeTextLayout(draft_, draft_.text, &at)) {   // click inside the text: move the caret
                 BOOL trailing = FALSE, inside = FALSE;
                 DWRITE_HIT_TEST_METRICS m{};
-                layout->HitTestPoint(p.x - draft_.pts[0].x, p.y - draft_.pts[0].y, &trailing, &inside, &m);
+                layout->HitTestPoint(p.x - at.x, p.y - at.y, &trailing, &inside, &m);
                 caret_ = std::min(draft_.text.size(), (size_t)m.textPosition + (trailing ? m.length : 0));
                 PlaceIme();
                 Changed();
             }
+            return true;
+        }
+        if (e == 2) {   // the frame around it: drag the text somewhere else and keep typing
+            drag_ = Drag::MoveText;
+            orig_ = draft_;
+            start_ = p;
             return true;
         }
         CommitText();
@@ -254,8 +259,10 @@ bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
         int hit = -1;
         for (int i = (int)doc.cur.shapes.size() - 1; i >= 0 && hit < 0; --i)
             if (doc.cur.shapes[(size_t)i]->kind == ShapeKind::Text && geo::Hit(*doc.cur.shapes[(size_t)i], p, Tol())) hit = i;
-        if (hit >= 0) {
-            BeginText(p, hit);
+        if (hit >= 0) {   // a click edits it, a drag moves it (decided in MouseMove / MouseUp)
+            drag_ = Drag::TextPress;
+            pressHit_ = hit;
+            start_ = p;
             return true;
         }
         if (!InBounds(p)) return false;
@@ -334,6 +341,21 @@ void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
         boxEnd_ = p;
         Changed();
         break;
+    case Drag::MoveText:
+        draft_ = geo::Translate(orig_, p.x - start_.x, p.y - start_.y);
+        PlaceIme();
+        Changed();
+        break;
+    case Drag::TextPress:
+        if (std::hypot(p.x - start_.x, p.y - start_.y) < 3.f / zoom) break;
+        sel_ = pressHit_;
+        before_ = doc.cur;
+        orig_ = *doc.cur.shapes[(size_t)sel_];
+        drag_ = Drag::Move;
+        moved_ = true;
+        doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(geo::Translate(orig_, p.x - start_.x, p.y - start_.y));
+        Changed();
+        break;
     case Drag::Create:
         if (geo::IsStroke(draft_.kind)) {
             p = SnapStroke(p);
@@ -391,11 +413,14 @@ void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
 }
 
 void Canvas::MouseUp(D2D1_POINT_2F p, bool shift) {
-    const Drag d = drag_;
-    if (d == Drag::None) return;
+    if (drag_ == Drag::None) return;
     MouseMove(p, shift);
+    const Drag d = drag_;   // read after the move: a TextPress may have turned into a Move
     drag_ = Drag::None;
     switch (d) {
+    case Drag::TextPress:
+        BeginText(start_, pressHit_);
+        break;
     case Drag::TextBox: {
         const D2D1_RECT_F b = geo::RectOf(start_, boxEnd_);
         if (b.right - b.left >= 8.f * uiScale / zoom) BeginText(start_, -1, &b);
@@ -414,6 +439,7 @@ void Canvas::MouseUp(D2D1_POINT_2F p, bool shift) {
     case Drag::Move:
     case Drag::Resize:
         if (moved_) doc.PushUndo(before_);
+        if (tool_ == Tool::Text) sel_ = -1;   // a text moved with the text tool is not left selected
         break;
     case Drag::Erase:
         if (doc.cur.shapes.size() != before_.shapes.size()) doc.PushUndo(before_);
@@ -562,6 +588,8 @@ void Canvas::ApplyTextStyle(Shape& t) const {
     t.fontSize = SizeValue(Tool::Text);
     t.outline = kOutlineLevels[std::clamp(textOutline, 0, 3)];
     t.outlineRgb = kPalette[std::clamp(outlineColor, 0, 7)];
+    t.alignH = (uint8_t)std::clamp(textAlignH, 0, 2);
+    t.alignV = (uint8_t)std::clamp(textAlignV, 0, 2);
 }
 
 void Canvas::AdoptTextStyle(const Shape& t) {
@@ -570,6 +598,8 @@ void Canvas::AdoptTextStyle(const Shape& t) {
     for (int i = 1; i < 4; ++i)
         if (std::fabs(kOutlineLevels[i] - t.outline) < std::fabs(kOutlineLevels[best] - t.outline)) best = i;
     textOutline = best;
+    textAlignH = t.alignH;
+    textAlignV = t.alignV;
     for (int i = 0; i < 8; ++i) {
         if (kPalette[i] == t.rgb) styles_[(int)Tool::Text].color = i;
         if (kPalette[i] == t.outlineRgb) outlineColor = i;
@@ -632,12 +662,12 @@ void Canvas::FitText(Shape& t) {
 D2D1_POINT_2F Canvas::CaretPos(float& height) const {
     height = draft_.fontSize * 1.33f;
     float x = 0, y = 0;
-    std::wstring t = draft_.text + L" ";
-    if (auto layout = MakeTextLayout(t, draft_.fontSize, draft_.boxW)) {
+    D2D1_POINT_2F at = draft_.pts[0];
+    if (auto layout = ShapeTextLayout(draft_, draft_.text + L" ", &at)) {
         DWRITE_HIT_TEST_METRICS m{};
         if (SUCCEEDED(layout->HitTestTextPosition((UINT32)std::min(caret_, draft_.text.size()), FALSE, &x, &y, &m))) height = m.height;
     }
-    return Pt(draft_.pts[0].x + x, draft_.pts[0].y + y);
+    return Pt(at.x + x, at.y + y);
 }
 
 void Canvas::PlaceIme() {
@@ -658,6 +688,14 @@ void Canvas::PlaceIme() {
     ImmReleaseContext(hwnd, imc);
 }
 
+int Canvas::EditHit(D2D1_POINT_2F p) const {
+    if (!editing_) return 0;
+    const D2D1_RECT_F b = geo::Box(draft_);
+    auto within = [&](float g) { return p.x >= b.left - g && p.x <= b.right + g && p.y >= b.top - g && p.y <= b.bottom + g; };
+    const float k = uiScale / zoom;   // the frame is drawn 4 DIPs out; it takes presses from 2 to 10 DIPs out
+    return within(2 * k) ? 1 : within(10 * k) ? 2 : 0;
+}
+
 void Canvas::InsertText(const std::wstring& s) {
     caret_ = std::min(caret_, draft_.text.size());
     draft_.text.insert(caret_, s);
@@ -670,6 +708,7 @@ void Canvas::InsertText(const std::wstring& s) {
 void Canvas::CommitText() {
     if (!editing_) return;
     editing_ = false;
+    if (drag_ == Drag::MoveText) drag_ = Drag::None;
     // Trailing blank lines are not worth keeping.
     while (!draft_.text.empty() && (draft_.text.back() == L'\n' || draft_.text.back() == L' ')) draft_.text.pop_back();
     if (!draft_.text.empty()) {
@@ -684,7 +723,8 @@ void Canvas::CommitText() {
         const Shape& a = *doc.cur.shapes[i];
         const Shape& b = *before_.shapes[i];
         changed = &a != &b && (a.kind != b.kind || a.text != b.text || a.rgb != b.rgb || a.fontSize != b.fontSize || a.outline != b.outline ||
-                               a.outlineRgb != b.outlineRgb || a.boxW != b.boxW || a.boxH != b.boxH);
+                               a.outlineRgb != b.outlineRgb || a.boxW != b.boxW || a.boxH != b.boxH || a.alignH != b.alignH ||
+                               a.alignV != b.alignV || a.pts[0].x != b.pts[0].x || a.pts[0].y != b.pts[0].y);
     }
     if (changed) doc.PushUndo(before_);
     editIndex_ = -1;
@@ -781,7 +821,7 @@ bool Canvas::KeyDown(UINT vk, bool ctrl, bool shift) {
         return true;
     }
     if (vk == VK_ESCAPE) {
-        if (drag_ == Drag::Create || drag_ == Drag::TextBox) {
+        if (drag_ == Drag::Create || drag_ == Drag::TextBox || drag_ == Drag::TextPress) {
             drag_ = Drag::None;
             Changed();
             return true;
@@ -964,6 +1004,20 @@ void SyncBars(Toolbar& main, Toolbar& props, Canvas& c) {
         TbItem sep;
         sep.separator = true;
         push(sep);
+        const S htips[3] = { S::AlignLeft, S::AlignCenter, S::AlignRight }, vtips[3] = { S::AlignTop, S::AlignMiddle, S::AlignBottom };
+        const Icon hicons[3] = { Icon::AlignLeft, Icon::AlignCenter, Icon::AlignRight }, vicons[3] = { Icon::AlignTop, Icon::AlignMiddle, Icon::AlignBottom };
+        for (int i = 0; i < 3; ++i) {
+            TbItem a{ barid::AlignHBase + i, hicons[i], T(htips[i]) };
+            a.toggled = c.textAlignH == i;
+            push(a);
+        }
+        push(sep);
+        for (int i = 0; i < 3; ++i) {
+            TbItem a{ barid::AlignVBase + i, vicons[i], T(vtips[i]) };
+            a.toggled = c.textAlignV == i;
+            push(a);
+        }
+        push(sep);
         const S tips[4] = { S::OutlineNone, S::OutlineThin, S::OutlineMedium, S::OutlineThick };
         static const float rings[4] = { -1.f, 1.5f, 3.f, 4.5f };
         for (int i = 0; i < 4; ++i) {
@@ -1041,6 +1095,16 @@ bool HandleBarClick(int id, Canvas& c) {
     }
     if (id >= barid::OutlineColorBase && id < barid::OutlineColorBase + 8) {
         c.outlineColor = id - barid::OutlineColorBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id >= barid::AlignHBase && id < barid::AlignHBase + 3) {
+        c.textAlignH = id - barid::AlignHBase;
+        c.StyleChanged();
+        return true;
+    }
+    if (id >= barid::AlignVBase && id < barid::AlignVBase + 3) {
+        c.textAlignV = id - barid::AlignVBase;
         c.StyleChanged();
         return true;
     }

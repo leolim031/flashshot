@@ -55,6 +55,12 @@ enum class Lang { Zh = 0, En = 1 };
     X(OutlineMedium, L"中描边", L"Medium outline")                                                                                        \
     X(OutlineThick, L"粗描边", L"Thick outline")                                                                                          \
     X(OutlineColor, L"描边颜色", L"Outline color")                                                                                        \
+    X(AlignLeft, L"左对齐", L"Align left")                                                                                                \
+    X(AlignCenter, L"水平居中", L"Center")                                                                                                \
+    X(AlignRight, L"右对齐", L"Align right")                                                                                              \
+    X(AlignTop, L"顶端对齐（文字框）", L"Align top (text box)")                                                                           \
+    X(AlignMiddle, L"垂直居中（文字框）", L"Align middle (text box)")                                                                     \
+    X(AlignBottom, L"底端对齐（文字框）", L"Align bottom (text box)")                                                                     \
     X(SizeThin, L"细", L"Thin")                                                                                                           \
     X(SizeMedium, L"中", L"Medium")                                                                                                       \
     X(SizeThick, L"粗", L"Thick")                                                                                                         \

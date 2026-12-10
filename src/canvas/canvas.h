@@ -40,6 +40,7 @@ public:
     float textSize = 24.f;
     int textOutline = kDefaultOutline;
     int outlineColor = 6;   // black
+    int textAlignH = 0, textAlignV = 0;   // Shape::alignH / alignV of new text
     static const float kOutlineLevels[4];   // outline thickness as a fraction of the font size; 0 = none
     static const int kDefaultOutline = 1;
 
@@ -80,7 +81,9 @@ public:
     void DrawUi(UiRes& r);   // selection frame, handles, text caret
 
 private:
-    enum class Drag { None, Create, Move, Resize, Erase, Guide, TextBox };
+    // MoveText: the text being edited, by its frame. TextPress: the text tool pressed on a text; a drag moves it,
+    // a click edits it.
+    enum class Drag { None, Create, Move, Resize, Erase, Guide, TextBox, MoveText, TextPress };
     struct Handle {
         D2D1_POINT_2F pos;
         int id;
@@ -95,6 +98,7 @@ private:
     void EraseAt(D2D1_POINT_2F p);
     void BeginText(D2D1_POINT_2F p, int existing, const D2D1_RECT_F* box = nullptr);
     void MeasureDraft() { FitText(draft_); }
+    int EditHit(D2D1_POINT_2F p) const;   // text being edited: 1 over the text (caret), 2 over its frame (move), else 0
     static void FitText(Shape& s);   // pts[1] from the laid-out text (and the box size of a text box)
     void ApplyTextStyle(Shape& s) const;
     void AdoptTextStyle(const Shape& s);   // tool style follows a text picked up for editing
@@ -126,6 +130,7 @@ private:
     D2D1_POINT_2F boxEnd_{};   // far corner of a text box being dragged out
     bool moved_ = false;
     int handle_ = -1;
+    int pressHit_ = -1;        // text under a TextPress
     int sel_ = -1;
     bool editing_ = false;
     int editIndex_ = -1;       // z-position to restore an edited text shape to
@@ -142,7 +147,8 @@ private:
 namespace barid {
 enum : int {
     ToolBase = 100, Undo = 200, Redo = 201, SizeBase = 300, ColorBase = 310, MosaicBrush = 330, MosaicBlur = 331, Ruler = 340, Protractor = 341,
-    FontSmaller = 350, FontSize = 351, FontLarger = 352, OutlineBase = 360, OutlineColorBase = 370
+    FontSmaller = 350, FontSize = 351, FontLarger = 352, OutlineBase = 360, OutlineColorBase = 370,
+    AlignHBase = 380, AlignVBase = 385
 };
 }
 void AddToolButtons(Toolbar& bar, bool withCrop);

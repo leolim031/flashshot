@@ -24,6 +24,8 @@ struct Shape {
     float outline = 0.f;        // text outline thickness as a fraction of fontSize (0 = none)
     uint32_t outlineRgb = 0x000000;
     float boxW = 0.f, boxH = 0.f;   // text box size; boxW == 0: one line per paragraph, as wide as the text
+    uint8_t alignH = 0;   // text: 0 left, 1 centre, 2 right, within the box (or the widest line)
+    uint8_t alignV = 0;   // text box: 0 top, 1 middle, 2 bottom, when the box is taller than the text
     int number = 0;
     bool blur = false;     // mosaic shapes: Gaussian blur instead of blocks
     float block = 12.f;    // mosaic cell size / blur strength
@@ -77,6 +79,9 @@ Shape ResizeAboutCentre(const Shape& s, float longSide);
 D2D1_POINT_2F Constrain(ShapeKind k, D2D1_POINT_2F p0, D2D1_POINT_2F p1);
 int NextNumber(const DocState& d);
 float TextOutlineWidth(const Shape& s);   // visible outline thickness of a text shape (0 = none)
+// Distance from the top of a text shape's box to the top of its laid-out text, `textHeight` tall: the vertical alignment
+// of a text box that is taller than its text.
+float TextOffsetY(const Shape& s, float textHeight);
 // Font size after one step of the property bar's -/+ buttons (dir < 0 / > 0): the neighbouring preset.
 float StepFontSize(float cur, int dir);
 // Font size after `notches` wheel steps: about 10 % per notch, at least 1 per notch, whole numbers.
