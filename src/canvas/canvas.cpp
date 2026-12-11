@@ -137,12 +137,16 @@ std::vector<Canvas::Handle> Canvas::Handles(const Shape& s) const {
     return h;
 }
 
-int Canvas::HitHandle(D2D1_POINT_2F p) const {
-    if (sel_ < 0 || sel_ >= (int)doc.cur.shapes.size()) return -1;
+int Canvas::HitHandle(const Shape& s, D2D1_POINT_2F p) const {
     const float reach = 7.f * uiScale / zoom;
-    for (auto& h : Handles(*doc.cur.shapes[(size_t)sel_]))
+    for (auto& h : Handles(s))
         if (geo::Dist(p, h.pos) <= reach) return h.id;
     return -1;
+}
+
+int Canvas::HitHandle(D2D1_POINT_2F p) const {
+    if (sel_ < 0 || sel_ >= (int)doc.cur.shapes.size()) return -1;
+    return HitHandle(*doc.cur.shapes[(size_t)sel_], p);
 }
 
 bool Canvas::WouldHit(D2D1_POINT_2F p) const {
@@ -152,7 +156,13 @@ bool Canvas::WouldHit(D2D1_POINT_2F p) const {
 }
 
 LPCWSTR Canvas::CursorAt(D2D1_POINT_2F p) const {
+    static const LPCWSTR sizeCur[8] = { IDC_SIZENWSE, IDC_SIZENS, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE };
     if (drag_ == Drag::MoveText) return IDC_SIZEALL;
+    if (drag_ == Drag::ResizeText) return sizeCur[std::clamp(handle_, 0, 7)];
+    if (editing_) {
+        const int h = HitHandle(draft_, p);
+        if (h >= 0) return sizeCur[h];
+    }
     if (const int e = EditHit(p)) return e == 1 ? IDC_IBEAM : IDC_SIZEALL;
     if (OverGuide(p)) return IDC_SIZEALL;
     switch (tool_) {
@@ -161,8 +171,7 @@ LPCWSTR Canvas::CursorAt(D2D1_POINT_2F p) const {
         if (h >= 0) {
             const Shape& s = *doc.cur.shapes[(size_t)sel_];
             if (geo::IsSegment(s.kind)) return IDC_CROSS;
-            static const LPCWSTR cur[8] = { IDC_SIZENWSE, IDC_SIZENS, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE };
-            return cur[h];
+            return sizeCur[h];
         }
         return geo::HitTop(doc.cur, p, Tol()) >= 0 ? IDC_SIZEALL : nullptr;
     }
@@ -199,6 +208,13 @@ void Canvas::EraseAt(D2D1_POINT_2F p) {
 bool Canvas::MouseDown(D2D1_POINT_2F p, bool shift) {
     (void)shift;
     if (editing_) {
+        const int h = HitHandle(draft_, p);   // a text box shows its handles while it is edited
+        if (h >= 0) {
+            drag_ = Drag::ResizeText;
+            handle_ = h;
+            orig_ = draft_;
+            return true;
+        }
         const int e = EditHit(p);
         if (e == 1) {
             D2D1_POINT_2F at{};
@@ -373,43 +389,51 @@ void Canvas::MouseMove(D2D1_POINT_2F p, bool shift) {
         Changed();
         break;
     }
-    case Drag::Resize: {
+    case Drag::Resize:
         moved_ = true;
-        Shape s = orig_;
-        if (geo::IsSegment(orig_.kind)) {
-            const int other = handle_ == 0 ? 1 : 0;
-            s.pts[(size_t)handle_] = shift ? geo::Constrain(s.kind, s.pts[(size_t)other], p) : p;
-        } else {
-            const D2D1_RECT_F from = geo::Box(orig_);
-            D2D1_RECT_F to = from;
-            const bool L = handle_ == 0 || handle_ == 3 || handle_ == 5, R = handle_ == 2 || handle_ == 4 || handle_ == 7;
-            const bool T = handle_ <= 2, B = handle_ >= 5;
-            if (L) to.left = p.x;
-            if (R) to.right = p.x;
-            if (T) to.top = p.y;
-            if (B) to.bottom = p.y;
-            // Corner drags keep the aspect ratio for images by default; Shift toggles it for everything.
-            const bool corner = (L || R) && (T || B);
-            const float fw = from.right - from.left, fh = from.bottom - from.top;
-            if (corner && fw > 1 && fh > 1 && ((orig_.kind == ShapeKind::Image) != shift)) {
-                const float sc = std::max(std::fabs(to.right - to.left) / fw, std::fabs(to.bottom - to.top) / fh);
-                const float w = fw * sc * ((to.right - to.left) < 0 ? -1.f : 1.f), h = fh * sc * ((to.bottom - to.top) < 0 ? -1.f : 1.f);
-                if (L) to.left = to.right - w; else to.right = to.left + w;
-                if (T) to.top = to.bottom - h; else to.bottom = to.top + h;
-            }
-            s = geo::MapBox(orig_, from, to);
-            if (s.kind == ShapeKind::Text) FitText(s);   // the box got a new width: the text wraps anew
-        }
-        doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(std::move(s));
+        doc.cur.shapes[(size_t)sel_] = std::make_shared<const Shape>(Resized(handle_, p, shift));
         Changed();
         break;
-    }
+    case Drag::ResizeText:
+        draft_ = Resized(handle_, p, shift);
+        PlaceIme();
+        Changed();
+        break;
     case Drag::Erase:
         EraseAt(p);
         break;
     default:
         break;
     }
+}
+
+Shape Canvas::Resized(int handle, D2D1_POINT_2F p, bool shift) const {
+    Shape s = orig_;
+    if (geo::IsSegment(orig_.kind)) {
+        const int other = handle == 0 ? 1 : 0;
+        s.pts[(size_t)handle] = shift ? geo::Constrain(s.kind, s.pts[(size_t)other], p) : p;
+        return s;
+    }
+    const D2D1_RECT_F from = geo::Box(orig_);
+    D2D1_RECT_F to = from;
+    const bool L = handle == 0 || handle == 3 || handle == 5, R = handle == 2 || handle == 4 || handle == 7;
+    const bool T = handle <= 2, B = handle >= 5;
+    if (L) to.left = p.x;
+    if (R) to.right = p.x;
+    if (T) to.top = p.y;
+    if (B) to.bottom = p.y;
+    // Corner drags keep the aspect ratio for images by default; Shift toggles it for everything.
+    const bool corner = (L || R) && (T || B);
+    const float fw = from.right - from.left, fh = from.bottom - from.top;
+    if (corner && fw > 1 && fh > 1 && ((orig_.kind == ShapeKind::Image) != shift)) {
+        const float sc = std::max(std::fabs(to.right - to.left) / fw, std::fabs(to.bottom - to.top) / fh);
+        const float w = fw * sc * ((to.right - to.left) < 0 ? -1.f : 1.f), h = fh * sc * ((to.bottom - to.top) < 0 ? -1.f : 1.f);
+        if (L) to.left = to.right - w; else to.right = to.left + w;
+        if (T) to.top = to.bottom - h; else to.bottom = to.top + h;
+    }
+    s = geo::MapBox(orig_, from, to);
+    if (s.kind == ShapeKind::Text) FitText(s);   // the box got a new width: the text wraps anew
+    return s;
 }
 
 void Canvas::MouseUp(D2D1_POINT_2F p, bool shift) {
@@ -708,7 +732,7 @@ void Canvas::InsertText(const std::wstring& s) {
 void Canvas::CommitText() {
     if (!editing_) return;
     editing_ = false;
-    if (drag_ == Drag::MoveText) drag_ = Drag::None;
+    if (drag_ == Drag::MoveText || drag_ == Drag::ResizeText) drag_ = Drag::None;
     // Trailing blank lines are not worth keeping.
     while (!draft_.text.empty() && (draft_.text.back() == L'\n' || draft_.text.back() == L' ')) draft_.text.pop_back();
     if (!draft_.text.empty()) {
@@ -906,6 +930,12 @@ void Canvas::DrawUi(UiRes& r) {
         b = D2D1::RectF(b.left - g, b.top - g, b.right + g, b.bottom + g);
         dc->DrawRectangle(b, r.Color(Rgb(0xFFFFFF, 0.9f)), px);
         dc->DrawRectangle(b, r.Color(accent), px, DashStroke());
+        const float hr = 4.f * uiScale * px;
+        for (auto& hd : Handles(draft_)) {
+            auto e = D2D1::Ellipse(hd.pos, hr, hr);
+            dc->FillEllipse(e, r.Color(Rgb(0xFFFFFF)));
+            dc->DrawEllipse(e, r.Color(accent), std::max(1.f, uiScale) * px);
+        }
         float h = 0;
         const D2D1_POINT_2F c = CaretPos(h);
         dc->DrawLine(c, Pt(c.x, c.y + h), r.Color(Rgb(draft_.rgb)), std::max(1.f, 1.5f * uiScale) * px);
