@@ -82,8 +82,8 @@ public:
 
 private:
     // MoveText: the text being edited, by its frame. TextPress: the text tool pressed on a text; a drag moves it,
-    // a click edits it.
-    enum class Drag { None, Create, Move, Resize, Erase, Guide, TextBox, MoveText, TextPress };
+    // a click edits it. ResizeText: a handle of the text box being edited.
+    enum class Drag { None, Create, Move, Resize, Erase, Guide, TextBox, MoveText, TextPress, ResizeText };
     struct Handle {
         D2D1_POINT_2F pos;
         int id;
@@ -95,6 +95,8 @@ private:
     float Tol() const { return 5.f * uiScale / zoom; }
     std::vector<Handle> Handles(const Shape& s) const;
     int HitHandle(D2D1_POINT_2F p) const;
+    int HitHandle(const Shape& s, D2D1_POINT_2F p) const;   // handle of s under p, or -1
+    Shape Resized(int handle, D2D1_POINT_2F p, bool shift) const;   // orig_ with box handle `handle` dragged to p
     void EraseAt(D2D1_POINT_2F p);
     void BeginText(D2D1_POINT_2F p, int existing, const D2D1_RECT_F* box = nullptr);
     void MeasureDraft() { FitText(draft_); }
