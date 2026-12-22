@@ -53,10 +53,13 @@ private:
     bool HasDoc() const;
     D2D1_RECT_F CanvasRect() const { return canvas_.doc.cur.canvas; }
     D2D1_POINT_2F ToDoc(int x, int y) const;
-    bool Compose(Image& out);
+    bool Compose(Image& out, bool finalize = true);   // finalize: end text input and drop the shape selection first
+    void AutoCopy();                // the picture to the clipboard, if it changed since the last copy
     void Flash(const wchar_t* text);
     void UpdateCursor();
     void SizeWindowToImage(int w, int h);
+    int MinWindowWidth() const;     // outer width that shows the widest bar in full, capped to the work area
+    bool growing_ = false;          // Layout is widening the window for a wider bar
     void StartOcr();
 
     HINSTANCE inst_ = nullptr;
@@ -77,6 +80,9 @@ private:
     D2D1_POINT_2F cropA_{}, cropB_{};
     POINT cursor_{};
     D2D1_RECT_F lastCanvas_{};
+    // Auto-copy: every settled change puts the picture on the clipboard (debounced).
+    DocState copiedDoc_;
+    bool copiedValid_ = false;
 
     Image flat_;                    // flattened pictures: what mosaic / blur sample from
     std::vector<const Shape*> flatKey_;

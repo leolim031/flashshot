@@ -20,6 +20,7 @@ public:
     int RegisterHotkeys();     // bit 0: capture hotkey registered, bit 1: editor hotkey
     void UnregisterHotkeys();
     void OnCaptured(std::shared_ptr<Image> img, bool saveAs);
+    void AutoSave(std::shared_ptr<Image> img);   // into the save folder, if auto-save is on
     void SetLanguage(Lang l, bool save);   // switches the interface now; `save` stores it as the user's choice
 
     HINSTANCE inst = nullptr;

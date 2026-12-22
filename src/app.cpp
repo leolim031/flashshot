@@ -291,10 +291,15 @@ void App::OnCaptured(std::shared_ptr<Image> img, bool saveAs) {
     if (saveAs) {
         std::wstring path;
         if (ShowSaveDialog(nullptr, path, cfg.format == 1)) SaveImageAsync(img, path);
-    } else if (cfg.autoSave) {
-        std::wstring dir = ScreenshotDir(saveDirOverride_.empty() ? cfg.saveDir : saveDirOverride_);
-        if (!dir.empty()) SaveImageAsync(img, dir + L"\\" + TimestampName(cfg.format == 1 ? L"jpg" : L"png"));
+    } else {
+        AutoSave(img);
     }
+}
+
+void App::AutoSave(std::shared_ptr<Image> img) {
+    if (!cfg.autoSave || !img) return;
+    std::wstring dir = ScreenshotDir(saveDirOverride_.empty() ? cfg.saveDir : saveDirOverride_);
+    if (!dir.empty()) SaveImageAsync(img, dir + L"\\" + TimestampName(cfg.format == 1 ? L"jpg" : L"png"));
 }
 
 // ---------------------------------------------------------------- commands (second instance / tests)

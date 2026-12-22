@@ -8,7 +8,7 @@ using namespace ui;
 namespace {
 const wchar_t* kClass = L"FS_Overlay";
 enum : int { kIdModeBase = 1, kIdClose = 10, kIdDelay = 11, kIdPicker = 12, kIdSave = 20, kIdCopy = 21, kIdCancel = 22, kIdOcr = 23, kIdOcrCopyAll = 24 };
-enum : UINT_PTR { kTipTimer = 1 };
+enum : UINT_PTR { kTipTimer = 1, kCopyTimer = 2 };
 
 const wchar_t* OwnTip(int id) {
     switch (id) {
@@ -63,6 +63,7 @@ bool Overlay::Create(HINSTANCE inst) {
         if (ocr_.active && (canvas_.tool() != Tool::None || !ocr_.Matches(canvas_.doc.cur))) ocr_.Close();
         RefreshBars();
         Invalidate();
+        if (st_ == St::Selected) ArmCopy();
     };
     return target_.Create(hwnd_, 16, 16, true);
 }
@@ -145,10 +146,12 @@ LRESULT Overlay::WndProc(UINT m, WPARAM w, LPARAM l) {
         if (w == kTipTimer) {
             KillTimer(hwnd_, kTipTimer);
             if (active_) Invalidate();
+        } else if (w == kCopyTimer) {
+            CopyNow();
         }
         return 0;
     case WM_ACTIVATE:
-        if (LOWORD(w) == WA_INACTIVE && active_ && !sticky_) Cancel();
+        if (LOWORD(w) == WA_INACTIVE && active_ && !sticky_) Leave();
         return 0;
     case WM_DISPLAYCHANGE:
         if (active_) Cancel();
@@ -246,6 +249,9 @@ void Overlay::Prepare(const RectI& screen, SnipMode mode, double t0, Timing* tm)
     actionBar_.OnMouseLeave();
     propsBar_.OnMouseLeave();
     barMon_ = MonitorAt(cursor_.x, cursor_.y);
+    lastCopy_.reset();
+    copiedGen_ = -1;
+    copiedDoc_ = {};
     if (auto* it = modeBar_.Find(kIdPicker)) it->toggled = TheApp().cfg.magnifier;
     SetMode(mode);
 
@@ -298,6 +304,7 @@ void Overlay::SetFrame(const Frame& f, double t0, Timing* tm) {
         tm->frozen = tc - t0;
         tm->activate = NowMs() - tc;
     }
+    if (st_ == St::Selected) ArmCopy();   // a full-screen start was selected before the frame existed
 }
 
 void Overlay::Cancel() {
@@ -305,6 +312,8 @@ void Overlay::Cancel() {
     active_ = false;
     hasFrame_ = false;
     KillTimer(hwnd_, kTipTimer);
+    KillTimer(hwnd_, kCopyTimer);
+    lastCopy_.reset();
     if (GetCapture() == hwnd_) ReleaseCapture();
     ShowWindow(hwnd_, SW_HIDE);
     ocr_.Close();
@@ -348,10 +357,13 @@ void Overlay::SetMode(SnipMode m) {
     freeGeo_ = nullptr;
     free_.clear();
     if (m == SnipMode::Fullscreen) {   // annotations are in frame coordinates and stay valid
+        const bool fresh = st_ != St::Selected && st_ != St::Adjusting;
         sel_ = { 0, 0, frame_.w, frame_.h };
-        EnterSelected();
+        EnterSelected(fresh);
         return;
     }
+    KillTimer(hwnd_, kCopyTimer);
+    lastCopy_.reset();
     // The other modes start a new selection from scratch. (At startup Prepare has already cleared the canvas.)
     if (hasFrame_) {
         canvas_.Clear();
@@ -364,12 +376,14 @@ void Overlay::SetMode(SnipMode m) {
     Invalidate();
 }
 
-void Overlay::EnterSelected() {
+void Overlay::EnterSelected(bool fresh) {
     st_ = St::Selected;
     actionPinned_ = false;   // a new selection: the action bar goes back next to it
     canvas_.bounds = ToF(sel_);
+    if (fresh) canvas_.SetTool(Tool::Rect);   // ready to box things in straight away
     RefreshBars();
     Invalidate();
+    SelChanged();
 }
 
 void Overlay::RefreshBars() {
@@ -381,6 +395,8 @@ void Overlay::RefreshBars() {
 
 void Overlay::BackToChoosing() {
     st_ = St::Choosing;
+    KillTimer(hwnd_, kCopyTimer);
+    lastCopy_.reset();   // the clipboard keeps the last picture, but it is no longer this capture's result
     ocr_.Close();
     canvas_.Clear();
     canvas_.renderer.SetSource(frame_.bits, frame_.w, frame_.h, frame_.stride, D2D1::Point2F(0, 0));
@@ -600,7 +616,7 @@ void Overlay::MouseDown(int x, int y) {
             UpdateHover(x, y);
             if (!hover_.empty()) {
                 sel_ = hover_;
-                EnterSelected();
+                EnterSelected(true);
             }
         } else if (mode_ == SnipMode::Rect || mode_ == SnipMode::Freeform) {
             startDrag();
@@ -619,13 +635,8 @@ void Overlay::MouseDown(int x, int y) {
         if (g != Grip::None && g != Grip::Move) {
             canvas_.CommitText();
             startAdjust(g);
-        } else if (annotating || canvas_.WouldHit(p)) {
-            if (canvas_.MouseDown(p, shift)) canvasCapture_ = true;
-            Invalidate();
-        } else if (g == Grip::Move) {
-            canvas_.Deselect();
-            startAdjust(g);
-        } else if (!sel_.contains(x, y) && canvas_.Empty()) {
+        } else if (!sel_.contains(x, y) && canvas_.Empty() && !canvas_.WouldHit(p) && mode_ != SnipMode::Fullscreen) {
+            // Nothing drawn yet: a press outside picks a new region, even with a tool active.
             if (mode_ == SnipMode::Rect || mode_ == SnipMode::Freeform) {
                 startDrag();
             } else if (mode_ == SnipMode::Window) {
@@ -634,9 +645,15 @@ void Overlay::MouseDown(int x, int y) {
                 UpdateHover(x, y);
                 if (!hover_.empty()) {
                     sel_ = hover_;
-                    EnterSelected();
+                    EnterSelected(true);
                 }
             }
+        } else if (annotating || canvas_.WouldHit(p)) {
+            if (canvas_.MouseDown(p, shift)) canvasCapture_ = true;
+            Invalidate();
+        } else if (g == Grip::Move) {
+            canvas_.Deselect();
+            startAdjust(g);
         } else {
             canvas_.Deselect();
         }
@@ -725,6 +742,7 @@ void Overlay::MouseUp(int x, int y) {
         canvas_.MouseUp(D2D1::Point2F((float)x, (float)y), GetKeyState(VK_SHIFT) < 0);
         RefreshBars();
         Invalidate();
+        ArmCopy();
         return;
     }
     if (barCapture_) {
@@ -745,20 +763,21 @@ void Overlay::MouseUp(int x, int y) {
             if (freeGeo_ && box.w() >= 4 && box.h() >= 4) {
                 sel_ = box;
                 freeSel_ = true;
-                EnterSelected();
+                EnterSelected(true);
             } else {
                 BackToChoosing();
             }
         } else if (sel_.w() < 4 && sel_.h() < 4) {
             BackToChoosing();
         } else {
-            EnterSelected();
+            EnterSelected(true);
         }
     } else if (st_ == St::Adjusting) {
         st_ = St::Selected;
         canvas_.bounds = ToF(sel_);
         RefreshBars();
         Invalidate();
+        SelChanged();
     }
 }
 
@@ -809,7 +828,7 @@ void Overlay::KeyDown(UINT vk, bool ctrl, bool shift) {
     if (selected && canvas_.KeyDown(vk, ctrl, shift)) return;
     switch (vk) {
     case VK_ESCAPE:
-        Cancel();
+        Leave();
         break;
     case VK_RETURN:
         if (selected) Finish(Done::Copy);
@@ -837,6 +856,7 @@ void Overlay::KeyDown(UINT vk, bool ctrl, bool shift) {
             ocr_.Close();
             RefreshBars();
             Invalidate();
+            SelChanged();
         }
         break;
     }
@@ -855,7 +875,7 @@ void Overlay::OnBarClick(int id) {
     if (HandleBarClick(id, canvas_)) return;   // the canvas reports the change through onChange
     switch (id) {
     case kIdClose:
-    case kIdCancel: Cancel(); break;
+    case kIdCancel: Leave(); break;
     case kIdDelay: ShowDelayMenu(); break;
     case kIdPicker: {
         Config& cfg = TheApp().cfg;
@@ -882,10 +902,12 @@ void Overlay::OnBarClick(int id) {
 
 // ---------------------------------------------------------------- output
 
-bool Overlay::Compose(Image& out) {
+bool Overlay::Compose(Image& out, bool finalize) {
     if (sel_.empty() || !frameBmp_) return false;
-    canvas_.CommitText();
-    canvas_.Deselect();
+    if (finalize) {
+        canvas_.CommitText();
+        canvas_.Deselect();
+    }
     const D2D1_RECT_F full = D2D1::RectF(0, 0, (float)frame_.w, (float)frame_.h);
     return RenderToImage(sel_.w(), sel_.h(), freeSel_, [&](ID2D1DeviceContext* dc) {
         dc->SetTransform(D2D1::Matrix3x2F::Translation((float)-sel_.l, (float)-sel_.t));
@@ -921,6 +943,34 @@ void Overlay::Finish(Done d) {
     const bool ok = Compose(*img);
     Cancel();   // hide before the slower clipboard / file work
     if (ok) TheApp().OnCaptured(img, d == Done::SaveAs);
+}
+
+void Overlay::ArmCopy() {
+    if (active_) SetTimer(hwnd_, kCopyTimer, 200, nullptr);   // after a burst of changes (typing, wheel, key repeat)
+}
+
+void Overlay::CopyNow() {
+    KillTimer(hwnd_, kCopyTimer);
+    // Mid-stroke or mid-typing the picture is not settled; the change that ends it arms the timer again.
+    if (!active_ || !hasFrame_ || st_ != St::Selected || canvasCapture_ || canvas_.EditingText()) return;
+    const DocState& d = canvas_.doc.cur;
+    if (lastCopy_ && copiedGen_ == selGen_ && d.shapes == copiedDoc_.shapes) return;
+    auto img = std::make_shared<Image>();
+    if (!Compose(*img, false) || !TheApp().clip.Set(TheApp().hwnd, img)) return;
+    lastCopy_ = img;
+    copiedGen_ = selGen_;
+    copiedDoc_ = d;
+}
+
+void Overlay::Leave() {
+    if (!active_) return;
+    if (st_ == St::Selected && !canvasCapture_) {
+        canvas_.CommitText();   // typed text counts
+        CopyNow();
+    }
+    std::shared_ptr<Image> img = lastCopy_;
+    Cancel();
+    if (img) TheApp().AutoSave(img);
 }
 
 bool Overlay::Dump(const std::wstring& path) {

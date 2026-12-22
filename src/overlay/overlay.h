@@ -58,7 +58,7 @@ private:
     void EnsureDevice();
     void UploadFrame();
     void SetMode(SnipMode m);
-    void EnterSelected();
+    void EnterSelected(bool fresh);   // fresh: a new region was just chosen (starts with the rectangle tool)
     void BackToChoosing();
     void LayoutBars();
     void RefreshBars();           // sync toolbar state with the canvas, then lay out
@@ -67,8 +67,12 @@ private:
     RectI MonitorNear(float x, float y) const;   // containing the point, else the closest one
     float ScaleAt(int x, int y) const;
     void BuildFreeGeometry();
-    bool Compose(Image& out);
+    bool Compose(Image& out, bool finalize = true);   // finalize: end text input and drop the shape selection first
     void Finish(Done d);
+    void Leave();                 // Esc / close / focus lost: the auto-copied picture is final, save it if auto-save is on
+    void SelChanged() { ++selGen_; ArmCopy(); }
+    void ArmCopy();
+    void CopyNow();               // selection + annotations to the clipboard, if they changed since the last copy
     void OnBarClick(int id);
     void UpdateCursor(int x, int y);
     void ArmTipTimer();
@@ -122,4 +126,8 @@ private:
     bool modePinned_ = false, actionPinned_ = false;
     bool actionPinBelow_ = true;  // pinned action bar: sub bar below it (else above)
     D2D1_POINT_2F modePin_{}, actionPin_{};   // user-chosen top-left, frame coordinates
+    // Auto-copy: once a region is chosen the clipboard follows the picture, so closing in any way keeps it.
+    std::shared_ptr<Image> lastCopy_;
+    int selGen_ = 0, copiedGen_ = -1;   // selGen_ counts selection changes
+    DocState copiedDoc_;
 };

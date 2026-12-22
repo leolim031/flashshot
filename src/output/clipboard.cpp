@@ -60,6 +60,13 @@ static std::vector<uint8_t> EncodePngBytes(std::shared_ptr<Image> img) {
     return out;
 }
 
+// Dropping the last reference to a std::async future waits for its task. The previous PNG encode may still be
+// running when a new image replaces it, so let a throwaway thread do that waiting instead of the UI thread.
+static void Retire(std::shared_future<std::vector<uint8_t>>& f) {
+    if (f.valid()) std::thread([old = std::move(f)] {}).detach();
+    f = {};
+}
+
 bool ClipboardOut::Set(HWND owner, std::shared_ptr<Image> img) {
     if (!img || img->empty()) return false;
     if (!fmtPng_) fmtPng_ = RegisterClipboardFormatW(L"PNG");
@@ -73,6 +80,7 @@ bool ClipboardOut::Set(HWND owner, std::shared_ptr<Image> img) {
     }
     EmptyClipboard();   // triggers WM_DESTROYCLIPBOARD for our previous content
     img_ = img;
+    Retire(png_);
     png_ = std::async(std::launch::async, EncodePngBytes, img).share();
     bool ok = SetClipboardData(CF_DIB, dib) != nullptr;
     if (!ok) GlobalFree(dib);
@@ -105,7 +113,7 @@ void ClipboardOut::OnRenderAll(HWND owner) {
 
 void ClipboardOut::OnDestroy() {
     img_.reset();
-    png_ = {};
+    Retire(png_);
 }
 
 // ---------------------------------------------------------------- reading

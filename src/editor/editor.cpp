@@ -9,7 +9,7 @@ namespace {
 const wchar_t* kClass = L"FS_Editor";
 const wchar_t* kTitle = L"Flashshot";
 enum : int { kIdOpen = 30, kIdSave = 31, kIdCopy = 32, kIdOcr = 33, kIdOcrCopyAll = 34 };
-enum : UINT_PTR { kTipTimer = 1, kFlashTimer = 2 };
+enum : UINT_PTR { kTipTimer = 1, kFlashTimer = 2, kCopyTimer = 3 };
 
 const wchar_t* OwnTip(int id) {
     switch (id) {
@@ -78,12 +78,14 @@ void Editor::Show() {
 
 void Editor::ShowWithClipboard(bool replace) {
     if (!EnsureWindow()) return;
+    bool loaded = false;
     if (replace) {   // a clipboard without a picture leaves the current document alone
         Image img;
-        if (ReadClipboardImage(hwnd_, img)) NewDocument(std::make_shared<Image>(std::move(img)));
+        if ((loaded = ReadClipboardImage(hwnd_, img))) NewDocument(std::make_shared<Image>(std::move(img)));
     } else if (!HasDoc()) {
-        PasteFromClipboard();
+        loaded = PasteFromClipboard();
     }
+    if (loaded && HasDoc()) canvas_.SetTool(Tool::Rect);   // a fresh picture: ready to box things in, like the overlay
     Show();
 }
 
@@ -124,7 +126,7 @@ LRESULT Editor::WndProc(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_GETMINMAXINFO: {
         auto* mm = (MINMAXINFO*)l;
-        mm->ptMinTrackSize = { (LONG)(560 * scale_), (LONG)(360 * scale_) };
+        mm->ptMinTrackSize = { std::max((LONG)(560 * scale_), (LONG)MinWindowWidth()), (LONG)(360 * scale_) };
         return 0;
     }
     case WM_MOUSEMOVE: {
@@ -222,10 +224,17 @@ LRESULT Editor::WndProc(UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         KillTimer(hwnd_, w);
         if (w == kFlashTimer) SetWindowTextW(hwnd_, kTitle);
+        else if (w == kCopyTimer) AutoCopy();
         else Invalidate();
         return 0;
     case WM_CLOSE:
         // Closing hides the window and frees the document; the tray app keeps running.
+        if (HasDoc() && !canvasCapture_) {   // a change still waiting for its copy goes out now
+            canvas_.CommitText();
+            AutoCopy();
+        }
+        KillTimer(hwnd_, kCopyTimer);
+        copiedValid_ = false;
         ShowWindow(hwnd_, SW_HIDE);
         ocr_.Close();
         canvas_.Clear();
@@ -253,10 +262,22 @@ void Editor::SizeWindowToImage(int w, int h) {
     const int maxW = (wa.right - wa.left) * 9 / 10, maxH = (wa.bottom - wa.top) * 9 / 10;
     RECT want{ 0, 0, (LONG)(w + 64 * scale_), (LONG)(h + (kTopBand + 48) * scale_) };
     AdjustWindowRectExForDpi(&want, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd_));
-    const int ww = std::clamp<int>(want.right - want.left, (int)(760 * scale_), maxW);
+    const int ww = std::clamp<int>(want.right - want.left, std::min(std::max((int)(760 * scale_), MinWindowWidth()), maxW), maxW);
     const int wh = std::clamp<int>(want.bottom - want.top, (int)(480 * scale_), maxH);
     SetWindowPos(hwnd_, nullptr, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2, ww, wh,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+int Editor::MinWindowWidth() const {
+    if (!hwnd_) return 0;
+    float bars = mainBar_.Measure().width;
+    if (propsBar_.visible) bars = std::max(bars, propsBar_.Measure().width);
+    if (ocrBar_.visible) bars = std::max(bars, ocrBar_.Measure().width);
+    RECT want{ 0, 0, (LONG)std::ceil(bars + 24 * scale_), 0 };
+    AdjustWindowRectExForDpi(&want, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd_));
+    MONITORINFO mi{ sizeof mi };
+    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+    return std::min<int>(want.right - want.left, mi.rcWork.right - mi.rcWork.left);
 }
 
 void Editor::NewDocument(std::shared_ptr<Image> img) {
@@ -274,6 +295,8 @@ void Editor::NewDocument(std::shared_ptr<Image> img) {
     flatKey_.clear();
     fit_ = true;
     SizeWindowToImage(img->w, img->h);
+    copiedDoc_ = canvas_.doc.cur;   // opening a picture is not an edit: nothing to copy yet
+    copiedValid_ = true;
     OnCanvasChanged();
 }
 
@@ -309,10 +332,12 @@ bool Editor::OpenFile(const std::wstring& path) {
     return true;
 }
 
-bool Editor::Compose(Image& out) {
+bool Editor::Compose(Image& out, bool finalize) {
     if (!HasDoc()) return false;
-    canvas_.CommitText();
-    canvas_.Deselect();
+    if (finalize) {
+        canvas_.CommitText();
+        canvas_.Deselect();
+    }
     UpdateMosaicSource();
     const D2D1_RECT_F cv = CanvasRect();
     const int w = (int)std::lround(cv.right - cv.left), h = (int)std::lround(cv.bottom - cv.top);
@@ -339,6 +364,22 @@ bool Editor::CopyToClipboard() {
     Flash(ok ? T(S::Copied) : T(S::CopyFailed));
     Invalidate();
     return ok;
+}
+
+void Editor::AutoCopy() {
+    KillTimer(hwnd_, kCopyTimer);
+    // Mid-stroke, mid-crop or mid-typing the picture is not settled; the change that ends it arms the timer again.
+    if (!HasDoc() || canvasCapture_ || cropping_ || canvas_.EditingText()) return;
+    const DocState& d = canvas_.doc.cur;
+    if (copiedValid_ && d.shapes == copiedDoc_.shapes && !memcmp(&d.canvas, &copiedDoc_.canvas, sizeof d.canvas)) return;
+    auto img = std::make_shared<Image>();
+    if (!Compose(*img, false)) return;
+    const bool ok = TheApp().clip.Set(TheApp().hwnd, img);
+    if (ok) {
+        copiedDoc_ = d;
+        copiedValid_ = true;
+    }
+    Flash(ok ? T(S::Copied) : T(S::CopyFailed));
 }
 
 bool Editor::SaveTo(const std::wstring& path) {
@@ -445,6 +486,20 @@ void Editor::Layout() {
         const D2D1_SIZE_F os = ocrBar_.Measure();
         ocrBar_.Layout((rc.right - os.width) / 2, mainBar_.bounds.bottom + 6 * scale_);
     }
+    // A bar wider than the window (a small picture, or a tool with a long property bar) widens the window,
+    // kept centred where it was and inside the work area, so no button is cut off.
+    RECT wr{};
+    GetWindowRect(hwnd_, &wr);
+    const int need = MinWindowWidth();
+    if (!growing_ && !IsZoomed(hwnd_) && !IsIconic(hwnd_) && wr.right - wr.left < need) {
+        MONITORINFO mi{ sizeof mi };
+        GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+        const RECT& wa = mi.rcWork;
+        const int x = std::clamp<int>((wr.left + wr.right - need) / 2, wa.left, std::max<int>(wa.left, wa.right - need));
+        growing_ = true;
+        SetWindowPos(hwnd_, nullptr, x, wr.top, need, wr.bottom - wr.top, SWP_NOZORDER | SWP_NOACTIVATE);   // re-enters Layout via WM_SIZE
+        growing_ = false;
+    }
 }
 
 void Editor::Retitle() {
@@ -463,6 +518,7 @@ void Editor::OnCanvasChanged() {
     }
     Layout();
     Invalidate();
+    if (HasDoc()) SetTimer(hwnd_, kCopyTimer, 200, nullptr);   // after a burst of changes (typing, wheel, key repeat)
 }
 
 void Editor::UpdateCursor() {
@@ -561,6 +617,7 @@ void Editor::MouseUp(int x, int y) {
         canvas_.MouseUp(ToDoc(x, y), GetKeyState(VK_SHIFT) < 0);
         Layout();
         Invalidate();
+        if (HasDoc()) SetTimer(hwnd_, kCopyTimer, 200, nullptr);   // not every drag end reports a change
         return;
     }
     if (cropping_) {
