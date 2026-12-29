@@ -9,7 +9,7 @@
   <tr>
     <td align="center"><b>4.8 ms</b><br>hotkey → overlay on screen</td>
     <td align="center"><b>31.9 ms</b><br>hotkey → frozen frame</td>
-    <td align="center"><b>&lt; 1 MB</b><br>single exe, no installer</td>
+    <td align="center"><b>1.1 MB</b><br>single exe, no installer</td>
     <td align="center"><b>0</b><br>third-party dependencies</td>
   </tr>
 </table>
@@ -37,7 +37,7 @@ What makes it that fast:
 - **Show first, capture after.** The overlay appears at once, marked as excluded from screen capture, so the grab that follows does not contain it. You see a response before the desktop has even been copied.
 - **Everything is warm.** The app lives in the tray. The overlay window, Direct3D / Direct2D devices, full-size swap chain, shaders and glyph caches are created at startup, so the first capture costs the same as the hundredth.
 - **GPU path end to end.** DXGI Desktop Duplication grabs the frame, Direct2D draws it; GDI is only a fallback.
-- **No work on the hot path that can wait.** The window list is read once per capture and hover is a memory lookup. The clipboard gets a bitmap immediately and the PNG is encoded only if another app asks for it. OCR runs on a background thread.
+- **No work on the hot path that can wait.** The window list is read once per capture and hover is a memory lookup. The clipboard gets a bitmap immediately; PNG encoding, saving and OCR run on background threads.
 - **Native code.** C++20 on plain Win32, static CRT, no runtime and no framework to load.
 
 Measure it on your own machine while the app is running:
@@ -62,8 +62,8 @@ Numbers rise when the machine is busy; the grab in particular waits for the next
   <tr>
     <td>
       <h3>Annotate in place</h3>
-      <p>The selection stays where it is and a toolbar appears next to it. Pen, highlighter, rectangle, ellipse, arrow, line, text, mosaic / blur, numbered badges, eraser, ruler and protractor.</p>
-      <p>Every shape can be selected, moved, resized and deleted afterwards. Undo and redo. <kbd>Enter</kbd> copies, <kbd>Ctrl</kbd>+<kbd>S</kbd> saves.</p>
+      <p>The selection stays where it is and a toolbar appears next to it. Pen, highlighter, rectangle, ellipse, arrow, line, text, mosaic / blur, numbered badges, crosses and check marks, eraser, ruler and protractor.</p>
+      <p>Every shape can be selected, moved, resized and deleted afterwards. Undo and redo. The clipboard follows every change by itself, so you can simply close and paste. <kbd>Ctrl</kbd>+<kbd>S</kbd> saves.</p>
     </td>
     <td width="55%"><img src="docs/images/annotate.jpg" alt="Annotations on a capture"></td>
   </tr>
@@ -76,17 +76,25 @@ Numbers rise when the machine is busy; the grab in particular waits for the next
   </tr>
   <tr>
     <td>
+      <h3>Collect, then copy them all</h3>
+      <p>Click <b>Add to list</b> on the captures you want to keep. Open the list from the tray, the mode bar or the editor and copy every picture at once, clear the list, or remove single ones. It survives a restart.</p>
+      <p>The pictures are pasted as PNG files, so the target has to accept files.</p>
+    </td>
+    <td width="55%"><img src="docs/images/list.jpg" alt="Capture list with thumbnails, Copy all and Clear all"></td>
+  </tr>
+  <tr>
+    <td width="55%"><img src="docs/images/ocr.jpg" alt="Recognized text lines highlighted"></td>
+    <td>
       <h3>Extract text</h3>
       <p>Offline OCR through the recognizers that ship with Windows. Click a line to copy it, or copy everything. Cells on one row are separated by tabs. Works for Chinese and English.</p>
     </td>
-    <td width="55%"><img src="docs/images/ocr.jpg" alt="Recognized text lines highlighted"></td>
   </tr>
   <tr>
-    <td width="55%"><img src="docs/images/picker.jpg" alt="Magnifier with colour readout"></td>
     <td>
       <h3>Colour picker</h3>
       <p>Off by default. Turn on the loupe in the mode bar for a 17 × 17 pixel magnifier with coordinates. <kbd>C</kbd> copies the colour, <kbd>Shift</kbd> switches between <code>#RRGGBB</code> and <code>RGB(r, g, b)</code>.</p>
     </td>
+    <td width="55%"><img src="docs/images/picker.jpg" alt="Magnifier with colour readout"></td>
   </tr>
 </table>
 
@@ -101,7 +109,7 @@ Numbers rise when the machine is busy; the grab in particular waits for the next
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo |
 | Arrow keys | Move the selection by 1 px, 10 px with <kbd>Shift</kbd> |
 | Right-click | Step back: finish text → drop tool → deselect → reselect region |
-| <kbd>Esc</kbd> | Cancel |
+| <kbd>Esc</kbd> | Close; a selected region stays on the clipboard |
 
 ## Build and run
 
@@ -109,7 +117,7 @@ Requires Visual Studio 2022 with the MSVC toolset and a Windows 10/11 SDK. There
 
 ```powershell
 .\build.ps1          # Release -> build\flashshot.exe
-.\build.ps1 -Test    # logic tests (115 checks)
+.\build.ps1 -Test    # logic tests
 .\build.ps1 -Dbg     # debug build
 ```
 
@@ -117,6 +125,6 @@ Run `build\flashshot.exe`; it sits in the tray. Windows 11 assigns <kbd>PrtSc</k
 
 ## Notes
 
-- The interface is in Chinese.
+- The interface is available in English and Simplified Chinese; the app asks on first start and you can switch in settings.
 - Developed and tested on Windows 11.
 - Source layout and rules are in [AGENTS.md](AGENTS.md); behaviour details and the IPC test commands are in [docs/behavior.md](docs/behavior.md) and [docs/testing.md](docs/testing.md) (Chinese).
