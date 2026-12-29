@@ -88,6 +88,15 @@ enum class Lang { Zh = 0, En = 1 };
     X(CopiedAllText, L"已复制全部文字", L"Copied all text")                                                                               \
     X(NoClipboardImage, L"剪贴板里没有图片", L"No image on the clipboard")                                                                \
     X(EditorHint, L"Ctrl+V 粘贴图片，或把图片文件拖进来", L"Press Ctrl+V to paste an image, or drop an image file here")                  \
+    /* capture list */                                                                                                                    \
+    X(List, L"截图列表", L"Capture list")                                                                                                     \
+    X(ListAdd, L"存入列表", L"Add to list")                                                                                                   \
+    X(ListAdded, L"已存入列表 · 共 %d 张", L"Added to list · %d in total")                                                                       \
+    X(ListAddFailed, L"存入列表失败", L"Couldn't add to the list")                                                                              \
+    X(ListCopyAll, L"复制全部", L"Copy all")                                                                                                  \
+    X(ListCopied, L"已复制 %d 张", L"Copied to clipboard: %d")                                                                                \
+    X(ListClear, L"清空", L"Clear all")                                                                                                     \
+    X(ListEmpty, L"截图后点工具条上的“存入列表”，图片会收集在这里", L"Capture something and click Add to list to collect it here")                              \
     /* text recognition */                                                                                                                \
     X(OcrTooBig, L"图片太大，无法识别", L"Image too large to recognize")                                                                  \
     X(OcrNoLanguage, L"系统没有安装 OCR 语言包", L"No OCR language pack is installed")                                                    \

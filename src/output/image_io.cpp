@@ -120,6 +120,26 @@ bool LoadImageFile(const std::wstring& path, Image& out) {
     return DecodeFrom(wic.get(), dec.get(), out);
 }
 
+bool ScaleToFit(const Image& src, int maxW, int maxH, Image& out) {
+    if (src.empty()) return false;
+    const double z = std::min({ 1.0, (double)maxW / src.w, (double)maxH / src.h });
+    const int w = std::max(1, (int)std::lround(src.w * z)), h = std::max(1, (int)std::lround(src.h * z));
+    auto wic = WicFactory();
+    if (!wic) return false;
+    com_ptr<IWICBitmap> bmp;
+    if (FAILED(wic->CreateBitmapFromMemory((UINT)src.w, (UINT)src.h, GUID_WICPixelFormat32bppPBGRA, (UINT)src.w * 4, (UINT)src.px.size(),
+                                           const_cast<BYTE*>(src.px.data()), bmp.put())))
+        return false;
+    com_ptr<IWICBitmapScaler> scaler;
+    if (FAILED(wic->CreateBitmapScaler(scaler.put())) || FAILED(scaler->Initialize(bmp.get(), (UINT)w, (UINT)h, WICBitmapInterpolationModeFant)))
+        return false;
+    out.w = w;
+    out.h = h;
+    out.alpha = src.alpha;
+    out.px.resize((size_t)w * h * 4);
+    return SUCCEEDED(scaler->CopyPixels(nullptr, (UINT)w * 4, (UINT)out.px.size(), out.px.data()));
+}
+
 std::wstring ScreenshotDir(const std::wstring& configured) {
     std::wstring dir = configured;
     if (dir.empty()) {

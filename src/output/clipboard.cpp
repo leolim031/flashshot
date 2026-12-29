@@ -1,5 +1,6 @@
 #include "common.h"
 #include "output/output.h"
+#include "list/list_logic.h"
 
 // 32bpp bottom-up DIB. Transparent pixels are flattened onto white; alpha byte is always 255.
 static HGLOBAL MakeDib(const Image& img) {
@@ -183,6 +184,38 @@ bool SetClipboardText(HWND owner, const std::wstring& text) {
         ok = SetClipboardData(CF_UNICODETEXT, h) != nullptr;
         if (!ok) GlobalFree(h);
     }
+    CloseClipboard();
+    return ok;
+}
+
+static HGLOBAL ToGlobal(const void* p, size_t n) {
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n);
+    void* d = h ? GlobalLock(h) : nullptr;
+    if (!d) {
+        if (h) GlobalFree(h);
+        return nullptr;
+    }
+    memcpy(d, p, n);
+    GlobalUnlock(h);
+    return h;
+}
+
+bool SetClipboardFiles(HWND owner, const std::vector<std::wstring>& paths) {
+    const std::vector<uint8_t> drop = BuildDropFiles(paths);
+    if (drop.empty()) return false;
+    HGLOBAL h = ToGlobal(drop.data(), drop.size());
+    if (!h) return false;
+    bool opened = false;
+    for (int i = 0; i < 10 && !(opened = OpenClipboard(owner) != FALSE); ++i) Sleep(10);
+    if (!opened) {
+        GlobalFree(h);
+        return false;
+    }
+    EmptyClipboard();
+    const bool ok = SetClipboardData(CF_HDROP, h) != nullptr;
+    if (!ok) GlobalFree(h);
+    const DWORD copy = 1;   // DROPEFFECT_COPY: Explorer copies the files instead of moving them
+    if (HGLOBAL e = ToGlobal(&copy, sizeof copy); e && !SetClipboardData(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), e)) GlobalFree(e);
     CloseClipboard();
     return ok;
 }

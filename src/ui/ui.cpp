@@ -151,6 +151,17 @@ void DrawIcon(UiRes& r, Icon ic, const D2D1_RECT_F& box, const D2D1_COLOR_F& col
         line(6, y + 3.4f, 11.5f, y + 3.4f);
         break;
     }
+    case Icon::List:
+    case Icon::AddList:   // a grid of pictures; the last one is a plus when adding
+        for (int i = 0; i < (ic == Icon::List ? 4 : 3); ++i) {
+            const float x = i % 2 ? 11.2f : 3.2f, y = i / 2 ? 11.2f : 3.2f;
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(R(x, y, x + 5.6f, y + 5.6f), 1.2f * s, 1.2f * s), br, sw);
+        }
+        if (ic == Icon::AddList) {
+            line(14, 10.8f, 14, 17.2f);
+            line(10.8f, 14, 17.2f, 14);
+        }
+        break;
     case Icon::Close:
         line(5.5f, 5.5f, 14.5f, 14.5f);
         line(14.5f, 5.5f, 5.5f, 14.5f);

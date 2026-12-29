@@ -7,7 +7,7 @@ using namespace ui;
 
 namespace {
 const wchar_t* kClass = L"FS_Overlay";
-enum : int { kIdModeBase = 1, kIdClose = 10, kIdDelay = 11, kIdPicker = 12, kIdSave = 20, kIdCopy = 21, kIdCancel = 22, kIdOcr = 23, kIdOcrCopyAll = 24 };
+enum : int { kIdModeBase = 1, kIdClose = 10, kIdDelay = 11, kIdPicker = 12, kIdList = 13, kIdSave = 20, kIdCopy = 21, kIdCancel = 22, kIdOcr = 23, kIdOcrCopyAll = 24, kIdAddList = 25 };
 enum : UINT_PTR { kTipTimer = 1, kCopyTimer = 2 };
 
 const wchar_t* OwnTip(int id) {
@@ -18,6 +18,8 @@ const wchar_t* OwnTip(int id) {
     case kIdModeBase + 3: return T(S::ModeFree);
     case kIdDelay: return T(S::Delay);
     case kIdPicker: return T(S::Picker);
+    case kIdList: return T(S::List);
+    case kIdAddList: return T(S::ListAdd);
     case kIdClose:
     case kIdCancel: return T(S::CancelEsc);
     case kIdOcr: return T(S::Ocr);
@@ -49,6 +51,7 @@ bool Overlay::Create(HINSTANCE inst) {
     modeBar_.AddSeparator();
     modeBar_.Add(kIdDelay, Icon::Timer, OwnTip(kIdDelay));
     modeBar_.Add(kIdPicker, Icon::Picker, OwnTip(kIdPicker));
+    modeBar_.Add(kIdList, Icon::List, OwnTip(kIdList));
     modeBar_.AddSeparator();
     modeBar_.Add(kIdClose, Icon::Close, OwnTip(kIdClose));
 
@@ -56,6 +59,7 @@ bool Overlay::Create(HINSTANCE inst) {
     actionBar_.AddSeparator();
     actionBar_.Add(kIdOcr, Icon::Ocr, OwnTip(kIdOcr));
     actionBar_.Add(kIdSave, Icon::Save, OwnTip(kIdSave));
+    actionBar_.Add(kIdAddList, Icon::AddList, OwnTip(kIdAddList));
     actionBar_.Add(kIdCancel, Icon::Close, OwnTip(kIdCancel));
     actionBar_.Add(kIdCopy, Icon::Done, OwnTip(kIdCopy));
     canvas_.hwnd = hwnd_;
@@ -896,6 +900,11 @@ void Overlay::OnBarClick(int id) {
         break;
     case kIdOcrCopyAll: CopyText(ocr_.AllText()); break;
     case kIdSave: Finish(Done::SaveAs); break;
+    case kIdAddList: Finish(Done::List); break;
+    case kIdList:
+        Leave();
+        TheApp().list.Show();
+        break;
     case kIdCopy: Finish(Done::Copy); break;
     }
 }
@@ -942,7 +951,9 @@ void Overlay::Finish(Done d) {
     auto img = std::make_shared<Image>();
     const bool ok = Compose(*img);
     Cancel();   // hide before the slower clipboard / file work
-    if (ok) TheApp().OnCaptured(img, d == Done::SaveAs);
+    if (!ok) return;
+    TheApp().OnCaptured(img, d == Done::SaveAs);
+    if (d == Done::List) TheApp().list.Add(img);
 }
 
 void Overlay::ArmCopy() {

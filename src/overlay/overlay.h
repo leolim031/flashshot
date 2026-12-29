@@ -49,7 +49,7 @@ public:
 
 private:
     enum class St { Choosing, Dragging, Selected, Adjusting };
-    enum class Done { Copy, SaveAs };
+    enum class Done { Copy, SaveAs, List };
     static LRESULT CALLBACK WndProcS(HWND, UINT, WPARAM, LPARAM);
     LRESULT WndProc(UINT, WPARAM, LPARAM);
     void Paint(bool vsync = true);   // vsync off for the first frames: lowest latency

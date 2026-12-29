@@ -5,7 +5,7 @@ enum class Icon {
     None, ModeRect, ModeWindow, ModeFull, ModeFree, Close, Done, Save, Copy, Undo, Redo,
     Select, Pen, Highlighter, Eraser, Rect, Ellipse, Arrow, Line, Text, Mosaic, Number,
     Crop, Ruler, Protractor, Ocr, Timer, Open, Paste, Settings, Blur, Picker, Cross, Check,
-    AlignLeft, AlignCenter, AlignRight, AlignTop, AlignMiddle, AlignBottom, Count
+    AlignLeft, AlignCenter, AlignRight, AlignTop, AlignMiddle, AlignBottom, List, AddList, Count
 };
 
 namespace ui {

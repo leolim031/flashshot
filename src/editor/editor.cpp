@@ -8,7 +8,7 @@ using namespace ui;
 namespace {
 const wchar_t* kClass = L"FS_Editor";
 const wchar_t* kTitle = L"Flashshot";
-enum : int { kIdOpen = 30, kIdSave = 31, kIdCopy = 32, kIdOcr = 33, kIdOcrCopyAll = 34 };
+enum : int { kIdOpen = 30, kIdSave = 31, kIdCopy = 32, kIdOcr = 33, kIdOcrCopyAll = 34, kIdAddList = 35, kIdList = 36 };
 enum : UINT_PTR { kTipTimer = 1, kFlashTimer = 2, kCopyTimer = 3 };
 
 const wchar_t* OwnTip(int id) {
@@ -17,6 +17,8 @@ const wchar_t* OwnTip(int id) {
     case kIdOpen: return T(S::OpenCtrlO);
     case kIdSave: return T(S::SaveCtrlS);
     case kIdCopy: return T(S::CopyCtrlC);
+    case kIdAddList: return T(S::ListAdd);
+    case kIdList: return T(S::List);
     default: return nullptr;
     }
 }
@@ -56,6 +58,8 @@ bool Editor::EnsureWindow() {
     mainBar_.Add(kIdOpen, Icon::Open, OwnTip(kIdOpen));
     mainBar_.Add(kIdSave, Icon::Save, OwnTip(kIdSave));
     mainBar_.Add(kIdCopy, Icon::Copy, OwnTip(kIdCopy));
+    mainBar_.Add(kIdAddList, Icon::AddList, OwnTip(kIdAddList));
+    mainBar_.Add(kIdList, Icon::List, OwnTip(kIdList));
     mainBar_.visible = true;
     canvas_.hwnd = hwnd_;
     canvas_.onChange = [this] { OnCanvasChanged(); };
@@ -473,7 +477,7 @@ void Editor::Layout() {
     if (ocr_.active) propsBar_.visible = false;
     const bool doc = HasDoc();
     for (auto& it : mainBar_.items)
-        if (!it.separator && it.id != kIdOpen && !(it.id == barid::Undo || it.id == barid::Redo)) it.enabled = doc;
+        if (!it.separator && it.id != kIdOpen && it.id != kIdList && !(it.id == barid::Undo || it.id == barid::Redo)) it.enabled = doc;
     mainBar_.scale = propsBar_.scale = ocrBar_.scale = scale_;
     const D2D1_SIZE_F sz = mainBar_.Measure();
     mainBar_.Layout((rc.right - sz.width) / 2, 10 * scale_);
@@ -696,6 +700,13 @@ void Editor::BarClick(int id) {
     case kIdCopy:
         CopyToClipboard();
         break;
+    case kIdAddList: {
+        auto img = std::make_shared<Image>();
+        if (Compose(*img)) TheApp().list.Add(img);
+        Invalidate();
+        break;
+    }
+    case kIdList: TheApp().list.Show(); break;
     case kIdOcr:
         if (ocr_.active) {
             ocr_.Close();

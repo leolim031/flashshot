@@ -5,6 +5,7 @@
 #include "canvas/shape.h"
 #include "ocr/ocr_text.h"
 #include "i18n.h"
+#include "list/list_logic.h"
 #include <cstdio>
 
 static int g_fail = 0, g_total = 0;
@@ -381,6 +382,42 @@ static void TestKeepOnMonitor() {
     CHECK(x == 2560);
 }
 
+// Real errors these catch: a click removing the wrong picture, the last row unreachable by scrolling.
+static void TestShotGrid() {
+    const ShotGrid g = ShotGrid::Make(7, 712, 540, 64, 1);
+    CHECK(g.cols == 3);
+    for (float scroll : { 0.f, g.maxScroll })
+        for (int i = 0; i < 7; ++i) {
+            const D2D1_RECT_F c = g.Cell(i, scroll);
+            if (c.top >= 64) CHECK(g.Hit(c.left + 1, c.top + 1, scroll) == i);
+            CHECK(c.left >= 0 && c.right <= 712);
+        }
+    CHECK(g.maxScroll > 0);
+    CHECK(g.Cell(6, g.maxScroll).bottom <= 540);
+    CHECK(g.Hit(g.Cell(0, 0).right + 1, 100, 0) == -1);      // the gap
+    CHECK(g.Hit(g.Cell(0, 0).left + 1, 63, 40) == -1);       // scrolled under the toolbar
+    CHECK(g.Hit(g.Cell(7, 0).left + 1, g.Cell(7, 0).top + 1, 0) == -1);   // free place after the last one
+    CHECK(ShotGrid::Make(0, 712, 540, 64, 1).maxScroll == 0);
+    CHECK(ShotGrid::Make(2, 712, 540, 64, 1).maxScroll == 0);
+    CHECK(ShotGrid::Make(3, 100, 540, 64, 1).cols == 1);     // narrower than one cell
+}
+
+// Read back the way Windows does: a wrong terminator or offset loses pictures from the paste.
+static void TestDropFiles() {
+    std::vector<uint8_t> b = BuildDropFiles({ L"C:\\a b\\1.png", L"", L"D:\\\u622a\u56fe.png" });
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, b.size());
+    memcpy(GlobalLock(h), b.data(), b.size());
+    GlobalUnlock(h);
+    CHECK(DragQueryFileW((HDROP)h, 0xFFFFFFFF, nullptr, 0) == 2);
+    wchar_t p[MAX_PATH]{};
+    DragQueryFileW((HDROP)h, 0, p, MAX_PATH);
+    CHECK(std::wstring(p) == L"C:\\a b\\1.png");
+    DragQueryFileW((HDROP)h, 1, p, MAX_PATH);
+    CHECK(std::wstring(p) == L"D:\\\u622a\u56fe.png");
+    GlobalFree(h);
+    CHECK(BuildDropFiles({}).empty());
+}
+
 int main() {
     TestGuides();
     TestOcrText();
@@ -394,6 +431,8 @@ int main() {
     TestPolygon();
     TestRectI();
     TestKeepOnMonitor();
+    TestShotGrid();
+    TestDropFiles();
     printf("%d checks, %d failed\n", g_total, g_fail);
     return g_fail ? 1 : 0;
 }

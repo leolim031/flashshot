@@ -8,7 +8,7 @@ namespace {
 const wchar_t* kMainClass = L"FS_Main";
 enum : UINT { WM_TRAY = WM_APP + 1, WM_RUNQUEUE = WM_APP + 2 };
 enum : int { kHkCapture = 1, kHkEditor = 2 };
-enum : UINT { kMenuCapture = 100, kMenuEditor = 101, kMenuSettings = 102, kMenuAutostart = 103, kMenuDelay = 110 /* + seconds */, kMenuExit = 199 };
+enum : UINT { kMenuCapture = 100, kMenuEditor = 101, kMenuSettings = 102, kMenuAutostart = 103, kMenuList = 104, kMenuDelay = 110 /* + seconds */, kMenuExit = 199 };
 enum : UINT_PTR { kDelayTimer = 1, kHotkeyRetryTimer = 2 };
 const wchar_t* kCountClass = L"FS_Countdown";
 int g_count = 0;
@@ -92,6 +92,7 @@ bool App::Init(HINSTANCE hinst, bool interactive) {
     icon_ = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     iconBig_ = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
     editor.Init(inst);
+    list.Init(inst);
     AddTray();
     RegisterHotkeys();
     if (interactive) CheckPrtScConflict();
@@ -141,6 +142,7 @@ void App::SetLanguage(Lang l, bool save) {
     }
     overlay.Retitle();
     editor.Retitle();
+    list.Retitle();
 }
 
 void App::CheckPrtScConflict() {
@@ -190,6 +192,7 @@ void App::ShowTrayMenu() {
     for (int sec : { 3, 5, 10 }) AppendMenuW(delay, MF_STRING, kMenuDelay + sec, Format(T(S::MenuDelaySec), sec).c_str());
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)delay, T(S::MenuDelay));
     AppendMenuW(menu, MF_STRING, kMenuEditor, (std::wstring(T(S::MenuEditor)) + L"\t" + HotkeyName(cfg.hkEditor)).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuList, (list.Count() ? Format(L"%s (%d)", T(S::List), (int)list.Count()) : std::wstring(T(S::List))).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, T(S::MenuSettings));
     AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), kMenuAutostart, T(S::MenuAutostart));
@@ -208,6 +211,8 @@ void App::ShowTrayMenu() {
         StartDelayed((int)(cmd - kMenuDelay));
     } else if (cmd == kMenuEditor) {
         editor.ShowWithClipboard();
+    } else if (cmd == kMenuList) {
+        list.Show();
     } else if (cmd == kMenuSettings) {
         ShowSettings(inst);
     } else if (cmd == kMenuAutostart) {
@@ -451,6 +456,26 @@ void App::RunCommand(const std::wstring& cmd) {
         editor.SaveTo(rest());
     } else if (op == L"close") {
         if (editor.hwnd()) SendMessageW(editor.hwnd(), WM_CLOSE, 0, 0);
+    } else if (op == L"list") {   // list dir|show|move|click|copy|clear|remove|dump
+        std::wstring what;
+        ss >> what;
+        if (what == L"dir") list.UseFolder(rest());
+        else if (what == L"show") list.Show();
+        else if (what == L"copy") list.CopyAll();
+        else if (what == L"clear") list.Clear();
+        else if (what == L"dump") list.Dump(rest());
+        else if (what == L"remove") {
+            size_t i = 0;
+            if (ss >> i) list.Remove(i);
+        } else if (what == L"move" || what == L"click") {
+            int x = 0, y = 0;
+            ss >> x >> y;
+            list.MouseMove(x, y);
+            if (what == L"click") {
+                list.MouseDown(x, y);
+                list.MouseUp(x, y);
+            }
+        }
     } else if (op == L"dump") {
         if (overlay.Active()) overlay.Dump(rest());
         else editor.Dump(rest());
@@ -580,12 +605,16 @@ LRESULT App::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DESTROYCLIPBOARD:
         clip.OnDestroy();
         return 0;
+    case WM_LIST_THUMB:
+        list.OnThumb(l);
+        return 0;
     case WM_DISPLAYCHANGE:
         cap.InvalidateOutputs();
         return 0;
     case WM_DESTROY:
         overlay.Cancel();
         CancelDelay();
+        list.WaitForSaves();
         if (HWND dlg = SettingsWindow()) DestroyWindow(dlg);
         if (countdown_) DestroyWindow(countdown_);
         RemoveTray();

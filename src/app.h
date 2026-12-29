@@ -5,6 +5,7 @@
 #include "editor/editor.h"
 #include "capture/capture.h"
 #include "gfx/gfx.h"
+#include "list/shot_list.h"
 #include "output/output.h"
 #include "overlay/overlay.h"
 
@@ -29,6 +30,7 @@ public:
     Capturer cap;
     Overlay overlay;
     Editor editor;
+    ShotList list;
     ClipboardOut clip;
     Timing timing;
     HICON icon() const { return icon_; }          // small (tray, title bars)
